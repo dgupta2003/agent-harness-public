@@ -98,6 +98,7 @@ before(() => {
     'gh',
     [
       'case "$1 $2" in',
+      '  "repo view") [ -n "${FAKE_GH_REPO:-}" ] && { echo "$FAKE_GH_REPO"; exit 0; }; git remote get-url origin 2>/dev/null | sed -E \'s#^https://github.com/##; s#[.]git$##\' ;;',
       '  "pr view") [ -n "${FAKE_PR_FAIL:-}" ] && exit 1; [ -n "${FAKE_PR_DIR:-}" ] && [ "$(pwd -P)" != "$(cd "$FAKE_PR_DIR" && pwd -P)" ] && exit 1; printf \'%s\' "$FAKE_PR_JSON" ;;',
       '  "api "*) [ -n "$FAKE_FILES" ] && printf \'%s\\n\' "$FAKE_FILES"; exit 0 ;;',
       'esac',
@@ -354,6 +355,20 @@ describe('gate hardening, round 2 (security review 2026-12-19)', () => {
     assert.equal(r.status, 2);
     assert.match(r.stderr, /o\/other/);
   });
+  it('merge-gate: the repo is the one gh resolves (not git origin); unset repo fails closed', async () => {
+    const M5 = `${M} 5`, ok = { comments: [...FOUR, ADVISOR] };
+    const r = await gate(M5, { ...ok, ghRepo: 'o/other' });
+    assert.equal(r.status, 2, 'gh would merge in o/other (e.g. gh repo set-default)');
+    assert.match(r.stderr, /o\/other/);
+    const other = mkdtempSync(join(tmp, 'ghdefault-'));
+    spawnSync('git', ['init', '-q'], { cwd: other });
+    spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/o/fork.git'], { cwd: other });
+    assert.equal((await gate(M5, { ...ok, cwd: other, ghRepo: 'o/fixture' })).status, 0, 'gh resolves the configured repo');
+    const norepo = project('norepo', BASE); // no remote, no `repo` key
+    const u = await gate(M5, { ...ok, root: norepo });
+    assert.equal(u.status, 2);
+    assert.match(u.stderr, /repo/);
+  });
   it('guard-write: case variants and .git/ internals are blocked too', async () => {
     for (const rel of ['.Claude/Settings.local.json', '.CLAUDE/harness.JSON', '.GitHooks/pre-push',
       '.claude/Money-Paths', '.ENV', '.git/config', '.git/hooks/pre-push', 'sub/.git/hooks/post-merge',
@@ -406,6 +421,7 @@ describe('merge-gate: advisor carried across docs-only commits (#15)', () => {
   const setup = () => {
     const root = project('carry', BASE);
     g(root, 'init', '-q', '-b', 'main');
+    g(root, 'remote', 'add', 'origin', 'https://github.com/o/fixture.git');
     const x = commit(root, 'src/app.ts', 'v1\n');
     return { root, x };
   };
@@ -563,6 +579,7 @@ function gate(command, o = {}) {
     input: JSON.stringify({ tool_input: { command }, ...(o.cwd ? { cwd: o.cwd } : {}) }),
     env: {
       ...(o.prDir ? { FAKE_PR_DIR: o.prDir } : {}),
+      ...(o.ghRepo ? { FAKE_GH_REPO: o.ghRepo } : {}),
       PATH: o.path ?? `${tmp}:${process.env.PATH}`,
       FAKE_PR_JSON: prJson,
       FAKE_FILES: files.join('\n'),

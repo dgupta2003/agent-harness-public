@@ -6,7 +6,7 @@ Gate hardening.
   or sets `GIT_DIR`/`GIT_WORK_TREE`/`--git-dir`/`--work-tree` is refused, and so is `gh pr merge` with no PR number.
   The PR is read from the shell's cwd in the hook payload, where gh merges.
 - `merge-gate`: the merge must be its own command, `gh pr merge <N> [flags]` with no prefix and nothing around it;
-  a shell cwd in a different GitHub repo than the configured `repo` is refused.
+  the repo gh will merge in (`gh repo view` in the shell's cwd) must equal the configured `repo`; no repo fails closed.
 - `merge-gate`: markers count only from comments by OWNER, MEMBER or COLLABORATOR authors.
 - `guard-write`: also hard-blocks `.claude/settings*.json`, `.githooks/*`, `.git`, `.git/*`, `.gitmodules`, the `riskPaths` file and the
   steer files; every hard block ignores letter case.

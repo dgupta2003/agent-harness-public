@@ -152,13 +152,14 @@ sel=${hit#MERGE}; sel=${sel# }
 
 # gh merges in the shell's cwd (the payload `cwd`, which an earlier `cd` may have moved): read the PR there.
 pcwd=$(printf '%s' "$raw" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
-if [ -n "$pcwd" ]; then
-  cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."
-  # gh merges in this checkout's repo: it must be the configured one, or the gate reads the wrong PR.
-  here_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
-  if [ -n "$HC_repo" ] && [ "$(printf %s "$here_repo" | tr A-Z a-z)" != "$(printf %s "$HC_repo" | tr A-Z a-z)" ]; then
-    block "the shell's cwd ($pcwd) is in ${here_repo:-no GitHub repo}, not $HC_repo — merge-gate fails closed. cd back to the project, then gh pr merge <N>."
-  fi
+if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."; fi
+# Ask gh which repo it will merge in (it may differ from git origin: `gh repo set-default`, several
+# remotes). It must be the configured repo, or the gate would read another repo's PR. No configured
+# repo (no `repo` key, no origin): fail closed.
+[ -n "$HC_repo" ] || block "no repo configured (.claude/harness.json \`repo\` or a git origin) — merge-gate fails closed."
+gh_repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
+if [ "$(printf %s "$gh_repo" | tr A-Z a-z)" != "$(printf %s "$HC_repo" | tr A-Z a-z)" ]; then
+  block "gh would merge in ${gh_repo:-an unknown repo} (from ${pcwd:-the current directory}), not $HC_repo — merge-gate fails closed. cd back to the project (and check gh repo set-default), then gh pr merge <N>."
 fi
 
 json=$(gh pr view "$sel" --json number,comments,headRefOid 2>/dev/null) \

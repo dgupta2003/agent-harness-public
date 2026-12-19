@@ -22,7 +22,7 @@ Keys (required: `prefix`, `trunk`):
 | `name` | prefix | display name in banners |
 | `trunk` | — | integration branch PRs target (`staging`) |
 | `prod` | `main` | production branch |
-| `repo` | from `git remote origin` | `owner/name` |
+| `repo` | from `git remote origin` | `owner/name`; the merge gate refuses a merge when `gh repo view` resolves another repo, or when this is empty |
 | `riskPaths` | `.claude/risk-paths` | glob list file; format below |
 | `markerPrefix` | prefix | PR stage markers are `<!-- <markerPrefix>:<stage> -->` |
 | `contextSource` / `contextDir` | `.context.md` / `.claude/context` | context log and generated fragments |
