@@ -175,6 +175,31 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#32)', () => {
+    for (const url of ['https://evil.com/o/r.git', 'git@gitlab.com:o/r.git', 'ssh://git@evil.example/o/r',
+      'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git']) {
+      const dir = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
+      assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), '', url);
+    }
+  });
+
+  test('harness-config: a since that is not a YYYY-MM-DD date fails closed with 2 (#32)', () => {
+    for (const bad of [{ advisor: { since: 'never' } }, { advisor: { since: '9999' } },
+      { advisor: { since: 20261015 } }, { advisor: { since: '2026-13-01' } }, { benchmark: { since: '2026-1-5' } }]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...bad } });
+      for (const t of ['harness-config', 'harness-spec-advisor-check']) {
+        const r = run(t, t === 'harness-config' ? ['get', 'trunk'] : [], dir);
+        assert.equal(r.status, 2, `${t} ${JSON.stringify(bad)}`);
+        assert.match(r.stderr, /since/, t);
+      }
+    }
+    for (const ok of [{ advisor: { since: '2026-10-15' } }, { advisor: { since: '' } }, {}]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...ok } });
+      assert.equal(run('harness-config', ['get', 'trunk'], dir).status, 0, JSON.stringify(ok));
+    }
+  });
+
   test('audit-gate: allowlist file from config, blocks the rest', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
     const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });
