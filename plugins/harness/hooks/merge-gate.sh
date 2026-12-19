@@ -181,7 +181,7 @@ if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell'
 # Ask gh which repo it will merge in (it may differ from git origin: `gh repo set-default`, several
 # remotes). It must be the configured repo, or the gate would read another repo's PR. No configured
 # repo (no `repo` key, no origin): fail closed.
-[ -n "$HC_repo" ] || block "no repo configured (.claude/harness.json \`repo\` or a git origin) — merge-gate fails closed."
+[ -n "$HC_repo" ] || block "no repo configured (.claude/harness.json \`repo\` or a GitHub git origin) — merge-gate fails closed."
 gh_repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
 if [ "$(printf %s "$gh_repo" | tr A-Z a-z)" != "$(printf %s "$HC_repo" | tr A-Z a-z)" ]; then
   block "gh would merge in ${gh_repo:-an unknown repo (is gh authenticated and online? gh auth status)} (from ${pcwd:-the current directory}), not $HC_repo — merge-gate fails closed. cd back to the project (and check gh repo set-default), then gh pr merge <N>."

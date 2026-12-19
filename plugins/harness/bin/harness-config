@@ -2,7 +2,8 @@
 // Reads the project's .claude/harness.json — the one per-project config every hook, script and
 // skill in this plugin uses. Three states:
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
-//   exit 2  harness.json unreadable/invalid or a required key missing: callers fail closed.
+//   exit 2  harness.json unreadable/invalid, a required key missing, a non-object advisor/benchmark or a
+//           *.since that is not a real YYYY-MM-DD date or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Usage:
 //   harness-config root                      project root
@@ -55,27 +56,43 @@ function repoFromGit(root) {
   }
 }
 
-// `owner/name` from a GitHub origin: https://, ssh://, git://, scp-like `git@host:`, `user@`, trailing `/`.
-// The host must be github.com or an ssh alias named `github.com-<suffix>` (#32): any other host, or
-// a path that is not exactly owner/name, gives '' and the merge gate fails closed. Other aliases set
-// `repo` explicitly.
+// `owner/name` from a GitHub origin (#32). A URL with an https/http/git scheme names a real DNS host,
+// so it must be exactly github.com. An ssh origin (`ssh://` or scp-like `user@host:`) may also use
+// ssh.github.com (ssh over port 443) or an ~/.ssh/config alias named `github.com-<word>` (letters,
+// digits, `_`, `-`; no dots, so `github.com-evil.com` is not one). Any other host, or a path that is
+// not exactly owner/name, gives '' and the merge gate fails closed: set `repo` explicitly instead.
 export function repoFromUrl(url) {
-  const m =
-    url.match(/^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/) ||
+  const web = url.match(/^(?:https?|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/);
+  const ssh =
+    url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/) ||
     url.match(/^(?:[^@/]+@)?([^/:]+):(?!\/)(.+)$/);
-  if (!m || !/^github\.com(?:-[\w.-]+)?$/i.test(m[1])) return '';
-  return m[2].match(/^([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1] ?? '';
+  const ok = web
+    ? /^github\.com$/i.test(web[1])
+    : ssh && /^(?:ssh\.)?github\.com$|^github\.com-[\w-]+$/i.test(ssh[1]);
+  const path = (web || ssh)?.[2];
+  return (ok && path.match(/^([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]) || '';
 }
 
 // `*.since` cutoffs are compared as strings against `YYYY-MM-DD-` file names, so a non-date would
-// silently exempt every spec (fails open, #32). '' means "every dated spec".
+// silently exempt every spec (fails open, #32). '' means "every dated spec". The parents must be
+// objects: `"benchmark": [1]` would otherwise replace the default and switch the rule off.
 const SINCE_KEYS = ['advisor.since', 'benchmark.since'];
-const DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
-const badSince = (c) =>
-  SINCE_KEYS.find((k) => {
+const isDate = (v) =>
+  typeof v === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) &&
+  new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+function badConfig(c) {
+  for (const k of ['advisor', 'benchmark'])
+    if (k in c && (!c[k] || typeof c[k] !== 'object' || Array.isArray(c[k])))
+      return `${k} must be an object like { "since": "YYYY-MM-DD" } (got ${JSON.stringify(c[k])})`;
+  for (const k of SINCE_KEYS) {
     const v = get(c, k);
-    return v !== undefined && v !== '' && !(typeof v === 'string' && DATE.test(v));
-  });
+    if (v !== undefined && v !== '' && !isDate(v))
+      return `${k} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(v)})`;
+  }
+  return '';
+}
 
 export function projectRoot(env = process.env, cwd = process.cwd()) {
   if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
@@ -104,12 +121,8 @@ export function load(root) {
     return { state: 'invalid', error: `${file}: not a JSON object` };
   const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]);
   if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
-  const since = badSince(c);
-  if (since)
-    return {
-      state: 'invalid',
-      error: `${file}: ${since} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(get(c, since))})`,
-    };
+  const bad = badConfig(c);
+  if (bad) return { state: 'invalid', error: `${file}: ${bad}` };
   return { state: 'ok', config: merge(defaults(c, root), c) };
 }
 
@@ -170,8 +183,11 @@ function selfCheck() {
   assert(load('/nonexistent').state === 'off', 'absent file is off');
   assert(repoFromUrl('git@github.com:o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r/') === 'o/r', 'GitHub origins');
   assert(repoFromUrl('https://evil.com/o/r') === '' && repoFromUrl('git@github.com.evil.com:o/r') === '', 'other hosts give empty');
-  assert(!badSince({ advisor: { since: '2026-10-15' } }) && !badSince({ advisor: { since: '' } }) && !badSince({}), 'dates and "" pass');
-  assert(badSince({ advisor: { since: 'never' } }) === 'advisor.since' && badSince({ benchmark: { since: 1 } }), 'non-dates fail');
+  assert(repoFromUrl('https://github.com-evil.com/o/r') === '' && repoFromUrl('git@github.com-x.evil.com:o/r') === '', 'no dotted aliases, no aliases over https');
+  assert(repoFromUrl('ssh://git@ssh.github.com:443/o/r.git') === 'o/r' && repoFromUrl('git@github.com-work:o/r') === 'o/r', 'ssh 443 and aliases');
+  assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
+  assert(badConfig({ advisor: { since: 'never' } }).startsWith('advisor.since') && badConfig({ benchmark: { since: 1 } }), 'non-dates fail');
+  assert(badConfig({ advisor: { since: '2026-02-31' } }) && badConfig({ benchmark: [1] }).startsWith('benchmark must'), 'impossible dates and non-object parents fail');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
   console.log('harness-config self-check ok');
