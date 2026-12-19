@@ -102,7 +102,8 @@ ends by posting its summary as a PR comment whose first line is its marker: `<!-
 `<!-- <mp>:ops -->`. The `merge-gate` hook blocks `gh pr merge` until all four are present on every PR,
 plus the head-sha advisor marker (see the advisor section). On a risk-path PR, a security marker whose
 body has the `<naLine>` line does not count. A stage that genuinely doesn't apply still posts its
-marker with a one-line reason. Post stage markers with `harness-marker <PR> <stage> [--body-file f] [--na] [--sha s] [--skipped why]`, and PR bodies with `--body-file` (merge-gate blocks merge words in a `--body` string).
+marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accounts count. Merge with a bare
+`gh pr merge <N> [flags]` (number first, nothing chained, body via `--body-file`; contract §3a). Post stage markers with `harness-marker <PR> <stage> [--body-file f] [--na] [--sha s] [--skipped why]`, and PR bodies with `--body-file` (merge-gate blocks merge words in a `--body` string).
 - **Final head.** Markers cover the code at the commit they were posted on. A later push that touches
   only docs paths (`harness-docs-only <marker sha> <head>` exits 0: specs, docs, the context log; never
   code, the risk list, `.claude/`, git hooks, CI or agent instruction files) needs no re-run and no

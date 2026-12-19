@@ -166,6 +166,15 @@ describe('smoke runs', () => {
     assert.equal(run('harness-spec-advisor-check', [], cut).status, 1);
   });
 
+  test('harness-config: repo from any GitHub origin URL form', () => {
+    for (const url of ['https://github.com/o/r.git', 'git@github.com:o/r.git', 'ssh://git@github.com/o/r.git',
+      'git@github.com-work:o/r.git', 'https://user@github.com/o/r', 'https://github.com/o/r/']) {
+      const dir = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
+      assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), 'o/r', url);
+    }
+  });
+
   test('audit-gate: allowlist file from config, blocks the rest', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
     const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });

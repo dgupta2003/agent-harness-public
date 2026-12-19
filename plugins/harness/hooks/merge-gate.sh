@@ -6,8 +6,8 @@
 # prefix of the PR head (D2). On a PR touching the risk-path list (config `riskPaths`), a security
 # marker with the line `mergeGate.naLine` and a skipped advisor marker do not count.
 # The orchestrator posts these (see the task skill); only OWNER/MEMBER/COLLABORATOR comments count. Only gates the agent —
-# a human merging in the GitHub UI is unaffected. Fails CLOSED if the PR, its files or the
-# risk-path list can't be read; a PR with no files counts as risk-path.
+# a human merging in the GitHub UI is unaffected. Fails CLOSED if the PR, its files, the risk-path list
+# or the repo gh resolves can't be read or don't match; a PR with no files counts as risk-path.
 # Config (.claude/harness.json via bin/harness-config): absent => off (exit 0); invalid => block any
 # command mentioning `merge` (as with no python3); `mergeGate.enabled` false => off.
 set -uo pipefail
@@ -21,10 +21,13 @@ set -uo pipefail
 # `cat > "$F" <<`, `cat > docs/source/x <<` and `git add . && … <<` stay data. The delimiter is a
 # whole word (`<<E-OF` is not `E`). An opener inside quotes (`-m "$(cat <<EOF`) is never
 # stripped. If in doubt, nothing is stripped.
-# Prints "MERGE <n>" or "BAD <why>" (no PR number, cd/pushd/GIT_DIR, -R, GH_REPO: all refused).
+# Prints "MERGE <n>" or "BAD <why>". Refused: no PR number, -R/GH_REPO, and anything that is not a bare
+# `[/abs/path/]gh pr merge <N> [flags]` command (a prefix such as cd/env/VAR=, a second command, pipe or
+# redirect). Then the repo gh resolves in the shell's cwd (`gh repo view`) must equal the configured repo,
+# and only OWNER/MEMBER/COLLABORATOR comments count as markers.
 # Also caught: a path-prefixed gh (/opt/homebrew/bin/gh), backslash-newline continuations, quoted
 # subcommand tokens (gh pr "merge"), and `gh api` merges (pulls/<n>/merge, mergePullRequest).
-# ponytail: guards against a forgotten stage, not deliberate evasion — indirection such as
+# ponytail: guards against a forgotten stage and casual retargeting, not a determined local evader — indirection such as
 # CMD="gh pr merge N"; $CMD (or g=gh; $g pr merge) is not detected. Nor (#1097): `( cat <<EOF … )
 # | bash` (the pipe is on a later line), a `<<EOF` opener inside a multi-line quoted string (quote
 # state is per line), `gh api graphql -F query=@file` / `--input file` (the mutation is in the
@@ -102,12 +105,8 @@ if hits[0].group(1) or hits[0].group(2): print("BAD -R/--repo"); sys.exit(0)
 # read the local repo PR while the merge lands elsewhere. Fail closed: the name anywhere in a merging
 # command (quoted, via env, or exported earlier in it) is refused.
 if re.search(r"GH_(?:REPO|HOST|CONFIG_DIR)", text): print("BAD GH_REPO/GH_HOST/GH_CONFIG_DIR"); sys.exit(0)
-# A directory or git-dir change in the same command makes gh merge a PR of another checkout while the
-# gate reads this one (security review 2026-12-19): refused, like -R. Run the merge on its own.
-# Quotes and backslashes are dropped first, so `"cd"`, `c\d` and `bash -c "cd …"` match too; `env -C` / `--chdir` also move.
-bare = re.sub(r"[\x27\"\\]", "", text)
-if re.search(r"(?:^|[;&|(!\s`])(?:cd|pushd|popd)(?=\s|$|[;&|)])|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree|--chdir|\benv\s+(?:\S+\s+)*-\w*C", bare):
-    print("BAD cd/pushd/GIT_DIR in a merging command (run gh pr merge <N> on its own)"); sys.exit(0)
+# A directory or git-dir change (`cd`, `GIT_DIR=`, `env -C`, `bash -c "cd …"`) cannot ride along: the merge must be
+# its own command (the `alone` check below), so any prefix or second command is refused there.
 toks = re.split(r"[;&|\n]", text[hits[0].end():], 1)[0].split()
 sel = None
 for t in toks:
@@ -124,12 +123,36 @@ u = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)/?", sel)
 # one this gate reads; listing those one by one never ends, so the whole line must be the merge.
 # shlex keeps quoted flag values (`--subject "fix(x): y (#5)"`) whole and splits `;`/`&&`/`|`/`(` into tokens.
 try:
-    lx = shlex.shlex(text.strip(), posix=True, punctuation_chars=True); lx.whitespace_split = True; tk = list(lx)
+    lx = shlex.shlex(text.strip(), posix=True, punctuation_chars=True); lx.whitespace_split = True
+    lx.commenters = ""  # a mid-word `#` is literal in bash; as a comment it would hide `; cmd`
+    tk = list(lx)
 except ValueError: tk = []
 alone = ("\n" not in text.strip() and len(tk) >= 4 and re.fullmatch(r"(?:/[\w./-]*/)?gh", tk[0])
          and tk[1:3] == ["pr", "merge"] and not any(re.fullmatch(r"[;&|()<>]+", t) for t in tk))
+# On the unquoted tokens: any -R/--repo spelling (`-sR`, "--repo", --repo=) retargets the merge, and
+# `$(…)`/backticks in a flag value run before gh does.
+if alone and any(t in ("--repo", "-R") or t.startswith("--repo=") or re.fullmatch(r"-[A-Za-z]*R.*", t) for t in tk[3:]):
+    print("BAD -R/--repo"); sys.exit(0)
+# Bash expands what shlex sees as plain text: braces ({-R,o/x}), $VAR/$'…'/$(…), globs, ~ and backticks.
+# Nor may any backslash. Outside single quotes none of these may appear in a merge (inside double quotes `$` and backticks still
+# expand). Single-quoted values are literal and pass.
+def expands(t):
+    q = None
+    if "\\" in t: return True  # a backslash shifts quoting (\x27 outside quotes is literal): refuse, never model it
+    for c in t:
+        if q == "\x27":
+            if c == "\x27": q = None
+            continue
+        if c in "`$": return True
+        if q is None:
+            if c in "\x27\"": q = c
+            elif c in "{}*?[]~": return True
+        elif c == "\"": q = None
+    return False
+if alone and expands(text):
+    print("BAD shell expansion in a merge ({ } $ ` * ? [ ] ~ outside single quotes; use --body-file)"); sys.exit(0)
 if (re.fullmatch(r"\d+", sel) or u) and not alone:
-    print("BAD the merge must be its own command (gh pr merge <N> [flags], no prefix, no other command)"); sys.exit(0)
+    print("BAD the merge must be its own command: gh pr merge <N> [flags], with no prefix (cd, env, VAR=), no other command, pipe or redirect"); sys.exit(0)
 if re.fullmatch(r"\d+", sel): print("MERGE", sel)
 elif u and repo and u.group(1).lower() == repo: print("MERGE", u.group(2))
 elif re.search(r"[^\w./:#-]", sel): print("TEXT " + (re.sub(r"[^\w./:#-]", "", sel)[:40] or "?"))  # backtick/quote in it: text (#13)
@@ -152,6 +175,8 @@ sel=${hit#MERGE}; sel=${sel# }
 
 # gh merges in the shell's cwd (the payload `cwd`, which an earlier `cd` may have moved): read the PR there.
 pcwd=$(printf '%s' "$raw" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
+# Policy (risk list, docs-only carry) stays the project's: pin it before moving into the shell's cwd.
+export CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."; fi
 # Ask gh which repo it will merge in (it may differ from git origin: `gh repo set-default`, several
 # remotes). It must be the configured repo, or the gate would read another repo's PR. No configured
@@ -159,11 +184,11 @@ if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell'
 [ -n "$HC_repo" ] || block "no repo configured (.claude/harness.json \`repo\` or a git origin) — merge-gate fails closed."
 gh_repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
 if [ "$(printf %s "$gh_repo" | tr A-Z a-z)" != "$(printf %s "$HC_repo" | tr A-Z a-z)" ]; then
-  block "gh would merge in ${gh_repo:-an unknown repo} (from ${pcwd:-the current directory}), not $HC_repo — merge-gate fails closed. cd back to the project (and check gh repo set-default), then gh pr merge <N>."
+  block "gh would merge in ${gh_repo:-an unknown repo (is gh authenticated and online? gh auth status)} (from ${pcwd:-the current directory}), not $HC_repo — merge-gate fails closed. cd back to the project (and check gh repo set-default), then gh pr merge <N>."
 fi
 
 json=$(gh pr view "$sel" --json number,comments,headRefOid 2>/dev/null) \
-  || block "could not read the PR (${sel:-current branch}) — merge-gate fails closed. If this is text, not a merge, put it in a file: git commit -F / gh … --body-file."
+  || block "could not read PR $sel — merge-gate fails closed. If this is text, not a merge, put it in a file: git commit -F / gh … --body-file."
 
 num=$(printf '%s' "$json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["number"])') \
   || block "could not parse the PR JSON — merge-gate fails closed."

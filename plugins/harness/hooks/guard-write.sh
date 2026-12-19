@@ -2,7 +2,7 @@
 # PreToolUse hook on Edit|Write.
 #
 # Two jobs:
-#   1. BLOCK (exit 2, any letter case) writes to secrets, .git/*, .claude/harness.json, .claude/settings*.json, .githooks/*,
+#   1. BLOCK (exit 2, any letter case, guardWrite.block globs included) writes to secrets, .git/*, .claude/harness.json, .claude/settings*.json, .githooks/*,
 #      the risk-path list, the steer files and the project's `guardWrite.block` globs.
 #   2. STEER (additionalContext) writes to risk-path files by restating the invariants
 #      a fresh subagent would otherwise have to re-derive from scratch. The text comes from the
@@ -83,7 +83,8 @@ done
 # exemption (security review 2026-12-19).
 for f in "$HC_riskPaths" "$HC_guardWrite_steer_risk" "$HC_guardWrite_steer_strict"; do
   [ -n "$f" ] || continue
-  if [[ "$rel" == "$f" || "$lexical_rel" == "$f" ]]; then
+  # Also a nested copy (a lane under .claude/worktrees/, a sibling checkout): same relative path.
+  if [[ "$rel" == "$f" || "$lexical_rel" == "$f" || "$file_path" == */"$f" || "$lexical_path" == */"$f" ]]; then
     echo "BLOCKED: $f is harness policy (risk-path list or steer file in .claude/harness.json). Ask the user to change it by hand." >&2
     exit 2
   fi
@@ -98,6 +99,8 @@ for g in $HC_guardWrite_block; do
   fi
 done
 set +f
+
+shopt -u nocasematch  # steering matches like harness-is-risk-path: case-sensitive
 
 # --- 2. Risk-path steering (paths: config riskPaths) ---------------------------------
 # A path matched only by the `# @strict-paths` block (access, CSP, data layer, harness) gets the

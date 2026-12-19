@@ -60,6 +60,15 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
 - Hooks: `hooks/<name>.sh|.mjs`, registered in `hooks/hooks.json` with
   `"${CLAUDE_PLUGIN_ROOT}/hooks/<name>"`. Hooks find `bin/` as `$(dirname "$0")/../bin`.
 
+### 3a. Merge gate (when `mergeGate.enabled`)
+- The merge is its own command: `gh pr merge <N> [flags]`, number first, nothing before it (`cd`, `env`, `VAR=`),
+  nothing after it (`&&`, pipes, redirects), no `-R`/`--repo`/`GH_REPO`, no backslash, no shell expansion outside single quotes (`{}` `$` backticks globs `~`);
+  body via `--body-file`.
+- The repo `gh repo view` resolves in the shell's cwd must equal `repo` (or the origin it defaults to); with neither,
+  every merge is refused. Fork setups set `repo` explicitly.
+- Markers count only from comments by OWNER, MEMBER or COLLABORATOR accounts: post them with a user account that has
+  access, not a GitHub App or `github-actions[bot]`.
+
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
   `src/app/...`, vendor names (CI greps for these). Use config keys; say "the trunk", "the risk-path list".

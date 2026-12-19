@@ -369,6 +369,42 @@ describe('gate hardening, round 2 (security review 2026-12-19)', () => {
     assert.equal(u.status, 2);
     assert.match(u.stderr, /repo/);
   });
+  it('merge-gate: review round fixes (quoted cd ok, # cannot hide a command, risk list from the project)', async () => {
+    const ok = { comments: [...FOUR, ADVISOR] };
+    for (const cmd of [`${M} 5 --squash --subject "fix(gate): refuse cd in merge (#30)" --body-file /tmp/b.md`,
+      `${M} 5 --subject "GIT_DIR and --chdir are refused"`])
+      assert.equal((await gate(cmd, ok)).status, 0, cmd);
+    assert.equal((await gate(`${M} 5 --body a#b; touch /tmp/x`, ok)).status, 2, '# must not hide `; touch`');
+    // Shell cwd is another clone of the same repo with no risk list: the list still comes from the project.
+    const clone = mkdtempSync(join(tmp, 'clone-'));
+    spawnSync('git', ['init', '-q'], { cwd: clone });
+    spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/o/fixture.git'], { cwd: clone });
+    const r = await gate(`${M} 5`, { ...ok, cwd: clone, noProjectDir: true });
+    assert.equal(r.status, 0, r.stderr);
+  });
+  it('merge-gate: advisor round (-R spellings, command substitution)', async () => {
+    const ok = { comments: [...FOUR, ADVISOR] };
+    for (const cmd of [`${M} 5 -sR o/other`, `${M} 5 "--repo" o/other`, `${M} 5 '-R' o/other`, `${M} 5 --repo=o/other`,
+      `${M} 5 --body "$(gh repo set-default o/other)"`, `${M} 5 --body "\`id\`"`]) {
+      const r = await gate(cmd, ok);
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+    }
+    assert.equal((await gate(`${M} 5 --squash -d`, ok)).status, 0);
+  });
+  it('merge-gate: shell expansion in a merge is refused (brace, $VAR, ANSI-C quote, glob)', async () => {
+    const ok = { comments: [...FOUR, ADVISOR] };
+    for (const cmd of [`${M} 5 {-R,o/other}`, `${M} 5 $X`, `${M} 5 $'-R' o/other`, `${M} 5 --subject "$HOME"`,
+      `${M} 5 -[R] o/other`, `${M} 5 --body-file ~/b.md`, `${M} 5 \\'{-R,o/other} \\'`, `${M} 5 --subject "a\\"{-R,o/x}"`]) {
+      const r = await gate(cmd, ok);
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+    }
+    for (const cmd of [`${M} 5 --subject 'a $b {c} *'`, `${M} 5 --squash --subject "fix(x): y (#5)" --body-file /tmp/b.md`])
+      assert.equal((await gate(cmd, ok)).status, 0, cmd);
+  });
+  it('guard-write: the risk list and steer files are blocked in nested checkouts (lanes) too', async () => {
+    for (const rel of ['.claude/worktrees/lane-a/.claude/money-paths', '.claude/worktrees/lane-a/.claude/steer-risk.md'])
+      assert.deepEqual({ rel, status: (await steer(rel)).status }, { rel, status: 2 });
+  });
   it('guard-write: case variants and .git/ internals are blocked too', async () => {
     for (const rel of ['.Claude/Settings.local.json', '.CLAUDE/harness.JSON', '.GitHooks/pre-push',
       '.claude/Money-Paths', '.ENV', '.git/config', '.git/hooks/pre-push', 'sub/.git/hooks/post-merge',
@@ -580,6 +616,7 @@ function gate(command, o = {}) {
     env: {
       ...(o.prDir ? { FAKE_PR_DIR: o.prDir } : {}),
       ...(o.ghRepo ? { FAKE_GH_REPO: o.ghRepo } : {}),
+      ...(o.noProjectDir ? { CLAUDE_PROJECT_DIR: '' } : {}),
       PATH: o.path ?? `${tmp}:${process.env.PATH}`,
       FAKE_PR_JSON: prJson,
       FAKE_FILES: files.join('\n'),

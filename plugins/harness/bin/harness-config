@@ -48,7 +48,8 @@ function repoFromGit(root) {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
-    return url.replace(/^(https:\/\/github\.com\/|git@github\.com:)/, '').replace(/\.git$/, '');
+    // Last two path segments: https, git@host:, ssh://, host aliases (git@github.com-work:o/r), user@, trailing /.
+    return url.match(/([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1] ?? '';
   } catch {
     return '';
   }
