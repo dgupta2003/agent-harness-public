@@ -196,7 +196,8 @@ describe('smoke runs', () => {
       'git@github.com-x.evil.com:o/r', 'git@github.com:o/r/extra', 'https://evil.com#@github.com/o/r',
       'https://evil.com?@github.com/o/r', 'git@github.com:o/..', 'git@github.com:./.',
       'https://evil.com\\@github.com/o/r', 'https://github.com/o/r;x', 'git@github.com:o/r@x',
-      'https://github.com/o/r%0a', 'https://evil.com;@github.com/o/r']) {
+      'https://github.com/o/r%0a', 'https://evil.com;@github.com/o/r',
+      'evil:x@github.com:o/r', 'evil.com:x@github.com:o/r', 'x:y@github.com-w:o/r', 'git@github.com:o/.git']) {
       const dir = project({ config: { prefix: 'p', trunk: 't' } });
       execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
       assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), '', url);
