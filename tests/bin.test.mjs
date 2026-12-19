@@ -175,9 +175,20 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: ssh aliases and GitHub ssh-over-443 still give owner/name (#32)', () => {
+    for (const url of ['ssh://git@ssh.github.com:443/o/r.git', 'ssh://git@github.com-work/o/r',
+      'git@github.com-work_2:o/r.git', 'https://GitHub.com/o/r', 'git://github.com/o/r']) {
+      const dir = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
+      assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), 'o/r', url);
+    }
+  });
+
   test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#32)', () => {
     for (const url of ['https://evil.com/o/r.git', 'git@gitlab.com:o/r.git', 'ssh://git@evil.example/o/r',
-      'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git']) {
+      'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git',
+      'https://github.com-evil.com/o/r', 'https://github.com-work/o/r', 'ssh://git@github.com-x.evil.com/o/r',
+      'git@github.com-x.evil.com:o/r', 'git@github.com:o/r/extra']) {
       const dir = project({ config: { prefix: 'p', trunk: 't' } });
       execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
       assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), '', url);
@@ -186,7 +197,9 @@ describe('smoke runs', () => {
 
   test('harness-config: a since that is not a YYYY-MM-DD date fails closed with 2 (#32)', () => {
     for (const bad of [{ advisor: { since: 'never' } }, { advisor: { since: '9999' } },
-      { advisor: { since: 20261015 } }, { advisor: { since: '2026-13-01' } }, { benchmark: { since: '2026-1-5' } }]) {
+      { advisor: { since: 20261015 } }, { advisor: { since: '2026-13-01' } }, { benchmark: { since: '2026-1-5' } },
+      { advisor: { since: '2026-02-31' } }, { advisor: { since: null } }, { benchmark: [1] },
+      { benchmark: 'never' }, { advisor: 'x' }]) {
       const dir = project({ config: { prefix: 'p', trunk: 't', ...bad } });
       for (const t of ['harness-config', 'harness-spec-advisor-check']) {
         const r = run(t, t === 'harness-config' ? ['get', 'trunk'] : [], dir);
