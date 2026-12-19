@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// CI supply-chain gate (#432). Fails on any high/critical advisory in production deps unless it
+// is listed in the project's allowlist (GHSA id -> the issue that retires it + why it can't be fixed
+// yet). Transitive entries are covered by their root advisory, so only `via` objects are checked.
+// The allowlist is a project file: harness.json `auditAllowlist`, default `.audit-allowlist.json` at
+// the project root; a missing file allows nothing.
+//   { "GHSA-xxxx-xxxx-xxxx": { "issue": "#534", "reason": "..." } }
+// Usage: harness-audit-gate [audit.json]   (reads `npm audit --omit=dev --json` if no file)
+//        harness-audit-gate --self-check
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { load, projectRoot } from './harness-config';
+
+/** Pure: { error } when npm audit gave no report, else the lines to print and whether to block. */
+export function gate(report, allow) {
+  // Fail closed: an npm audit error (registry/network/auth) prints {"error":…} with no vulnerabilities.
+  if (report.error || !report.vulnerabilities)
+    return { error: JSON.stringify(report.error ?? report).slice(0, 300) };
+  const found = new Map(); // GHSA id -> "pkg (severity): title"
+  for (const v of Object.values(report.vulnerabilities)) {
+    for (const a of v.via) {
+      if (typeof a === 'object' && (a.severity === 'high' || a.severity === 'critical')) {
+        found.set(a.url.split('/').pop(), `${a.name} (${a.severity}): ${a.title}`);
+      }
+    }
+  }
+  const blocked = [...found].filter(([id]) => !allow[id]);
+  const warn = Object.keys(allow)
+    .filter((id) => !found.has(id))
+    .map((id) => `stale allowlist entry ${id} (${allow[id].issue}) — remove it`);
+  const info = [...found]
+    .filter(([id]) => allow[id])
+    .map(([id, desc]) => `allowed  ${id} ${desc} -> ${allow[id].issue}`);
+  const err = blocked.map(([id, desc]) => `BLOCKED  ${id} ${desc}`);
+  return { warn, info, err, blocked: blocked.length > 0 };
+}
+
+function selfCheck() {
+  const via = (id, severity, name = 'p') => ({
+    url: `https://github.com/advisories/${id}`,
+    severity,
+    name,
+    title: 't',
+  });
+  const rep = (...v) => ({ vulnerabilities: { a: { via: v } } });
+  assert.ok(gate({ error: { code: 'E' } }, {}).error, 'npm error fails closed');
+  assert.ok(gate({}, {}).error, 'no vulnerabilities key fails closed');
+  assert.equal(gate({ vulnerabilities: {} }, {}).blocked, false, 'clean report passes');
+  assert.equal(gate(rep(via('G-1', 'high')), {}).blocked, true, 'high blocks');
+  assert.equal(gate(rep(via('G-1', 'critical')), {}).blocked, true, 'critical blocks');
+  assert.equal(gate(rep(via('G-1', 'moderate')), {}).blocked, false, 'moderate passes');
+  assert.equal(gate(rep('transitive-pkg'), {}).blocked, false, 'string via is covered by its root');
+  const allowed = gate(rep(via('G-1', 'high')), { 'G-1': { issue: '#1' } });
+  assert.equal(allowed.blocked, false, 'allowlisted passes');
+  assert.match(allowed.info[0], /^allowed {2}G-1 .* -> #1$/);
+  const stale = gate({ vulnerabilities: {} }, { 'G-9': { issue: '#9' } });
+  assert.match(stale.warn[0], /stale allowlist entry G-9 \(#9\)/);
+  assert.equal(stale.blocked, false, 'stale entry warns only');
+  console.info('harness-audit-gate self-check OK');
+}
+
+function main() {
+  const root = projectRoot({});
+  const cfg = load(root);
+  if (cfg.state === 'off') {
+    console.error('harness off: no .claude/harness.json');
+    process.exit(2);
+  }
+  if (cfg.state === 'invalid') {
+    console.error(`harness-config: ${cfg.error}`);
+    process.exit(2);
+  }
+  const raw = process.argv[2]
+    ? readFileSync(process.argv[2], 'utf8')
+    : spawnSync('npm', ['audit', '--omit=dev', '--json'], { encoding: 'utf8', cwd: root }).stdout;
+  const allowFile = join(root, cfg.config.auditAllowlist ?? '.audit-allowlist.json');
+  const allow = existsSync(allowFile) ? JSON.parse(readFileSync(allowFile, 'utf8')) : {};
+  const r = gate(JSON.parse(raw || '{}'), allow);
+  if (r.error) {
+    console.error('npm audit did not produce a report:', r.error);
+    process.exit(1);
+  }
+  r.warn.forEach((l) => console.warn(l));
+  r.info.forEach((l) => console.info(l));
+  r.err.forEach((l) => console.error(l));
+  process.exit(r.blocked ? 1 : 0);
+}
+
+if (process.argv.includes('--self-check')) selfCheck();
+else main();

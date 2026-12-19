@@ -1,0 +1,606 @@
+#!/usr/bin/env node
+// Deterministic self-audit of the harness plugin: the "did the harness regress?" check. Not an LLM
+// eval: every check is a static assertion over the plugin's own agents, skills, hooks/hooks.json and
+// bin/ tools, so it's fast, free and reproducible. Run inside a project that has .claude/harness.json
+// and it also checks that the project's policy files exist (risk-path list, steer files, AGENTS.md)
+// and its permission deny-list. Run it before and after a pipeline change (with harness-cost-report
+// for the $ side) to see whether a change helped or quietly broke a guardrail.
+//
+//   harness-audit                # human table + score
+//   harness-audit --json         # machine JSON {ts, score, passed, total, checks:[{id,category,pass,fix}]}
+//   harness-audit --self-check   # pure asserts over fixtures, no files
+//
+// Exit code = number of FAILED checks (0 = all pass), so it can gate if desired.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// --- Pure checks (harness-model-split): text in, list of failures out, no file access. ---
+// Whitespace is flattened before matching, so a literal may wrap across lines in the markdown.
+const OPUS = /^model:\s*(opus|claude-opus-)/m;
+const ROUTING = '<!-- harness:routing -->';
+const L3 = 'An empty or missing file list, or a diff ref that does not resolve, counts as RISK.';
+const L4 = '`model: "opus"` when `dev=sonnet` or `dev=` is missing';
+const L6 =
+  'Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sha>:<path>`, `git diff`, `gh pr diff`.';
+const L7 = 'git fetch origin && git switch -c <branch> origin/<trunk>';
+const SWITCH_PULL = /git switch \S+ && git pull/;
+const flat = (t) => t.replace(/\s+/g, ' ');
+const has = (text, lit) => flat(text).includes(flat(lit));
+
+export function modelRouting({ dev, task, codeReview, reviewers }) {
+  const out = [];
+  if (!OPUS.test(dev)) out.push('developer frontmatter is not Opus (the fail-safe default)');
+  const at = task.indexOf(ROUTING);
+  const sec = at < 0 ? '' : (/^([\s\S]*?)(?=\n## |$)/.exec(task.slice(at + ROUTING.length))?.[1] ?? '');
+  for (const lit of ['harness-is-risk-path', 'model: "sonnet"', L3])
+    if (!has(sec, lit)) out.push(`task routing section lacks: ${lit}`);
+  for (const [name, text] of Object.entries(reviewers))
+    if (OPUS.test(text)) out.push(`${name} agent file is Opus`);
+  if (!has(codeReview, L4)) out.push(`code-review lacks the Opus bug reviewer: ${L4}`);
+  return out;
+}
+
+export function codeReviewShape(codeReview) {
+  const out = [];
+  if (/haiku/i.test(codeReview)) out.push('code-review still names Haiku');
+  if (/do not proceed/i.test(codeReview)) out.push('code-review still has a "do not proceed" step');
+  const n = (codeReview.match(/^ {3}[abc]\. \*\*Reviewer [abc]:/gm) ?? []).length;
+  if (n !== 3) out.push(`code-review names ${n} reviewers, not 3`);
+  return out;
+}
+
+export function noCheckout({ codeReview, reviewers }) {
+  return Object.entries({ 'code-review': codeReview, ...reviewers })
+    .filter(([, text]) => !has(text, L6))
+    .map(([name]) => `${name} lacks the read-only line`);
+}
+
+export function branchRecipe({ dev, tracked }) {
+  const out = [];
+  if (!has(dev, L7)) out.push(`developer lacks the branch recipe: ${L7}`);
+  for (const [path, text] of Object.entries(tracked))
+    if (SWITCH_PULL.test(text)) out.push(`${path} runs git switch <branch> && git pull`);
+  return out;
+}
+
+// Every `harness:<name>` an agent or skill mentions must be a plugin agent or skill.
+export function danglingNames(texts, known) {
+  const out = new Set();
+  for (const [path, text] of Object.entries(texts))
+    for (const [, name] of text.matchAll(/\bharness:([a-z][a-z0-9-]*)/g))
+      if (!known.has(name)) out.add(`${path}: harness:${name}`);
+  return [...out];
+}
+
+// Every `harness-<verb>` tool an agent or skill calls must exist in bin/.
+export function danglingTools(texts, bins) {
+  const out = new Set();
+  for (const [path, text] of Object.entries(texts))
+    for (const [tool] of text.matchAll(/\bharness-[a-z][a-z-]*[a-z]\b/g))
+      if (!bins.has(tool)) out.add(`${path}: ${tool}`);
+  return [...out];
+}
+
+// hooks.json: is `name` wired on `event` with a matcher matching `tool` (if given)?
+export function wired(hooks, event, name, tool) {
+  return (hooks[event] || []).some(
+    (b) =>
+      (!tool || new RegExp(`^(${b.matcher || '.*'})$`).test(tool)) &&
+      (b.hooks || []).some((h) => (h.command || '').includes(`/hooks/${name}`))
+  );
+}
+
+// hooks.json commands: plugin-rooted, and a .mjs is never run by bash.
+export function badCommands(hooks) {
+  const out = [];
+  for (const blocks of Object.values(hooks))
+    for (const b of blocks || [])
+      for (const h of b.hooks || []) {
+        const c = h.command || '';
+        if (!c.includes('${CLAUDE_PLUGIN_ROOT}/')) out.push(`not plugin-rooted: ${c}`);
+        if (/\.mjs"?(\s|$)/.test(c) && /^bash\b/.test(c)) out.push(`.mjs run by bash: ${c}`);
+      }
+  return out;
+}
+
+function selfCheck() {
+  const sonnet = '---\nmodel: sonnet\n---\n';
+  const routing = `# x\n## Model and stage routing\n${ROUTING}\nrun \`harness-is-risk-path <files>\`.\nAn empty or missing file\nlist, or a diff ref that does not resolve, counts as RISK.\nOff: \`model: "sonnet"\`.\n## Next\n`;
+  const reviewers = { security: sonnet + L6, qa: sonnet + L6, ops: sonnet + L6 };
+  const cr = `1. x\n   a. **Reviewer a: bugs.** ${L4}\n   b. **Reviewer b: spec.**\n   c. **Reviewer c: comments.**\n${L6}\n`;
+  const mr = {
+    dev: '---\nmodel: claude-opus-5-5\n---\n',
+    task: routing,
+    codeReview: cr,
+    reviewers: { ...reviewers, docs: sonnet },
+  };
+  assert.deepEqual(modelRouting(mr), []);
+  assert.equal(modelRouting({ ...mr, dev: sonnet }).length, 1);
+  assert.equal(modelRouting({ ...mr, task: routing.replace('model: "sonnet"', '') }).length, 1);
+  assert.equal(modelRouting({ ...mr, task: routing.replace(ROUTING, '') }).length, 3);
+  // A literal after the next `## ` heading is outside the routing section.
+  assert.equal(
+    modelRouting({
+      ...mr,
+      task: routing.replace('Off: `model: "sonnet"`.\n## Next', '## Next\nOff: `model: "sonnet"`.'),
+    }).length,
+    1
+  );
+  assert.equal(
+    modelRouting({ ...mr, reviewers: { ...mr.reviewers, qa: '---\nmodel: opus\n---\n' } }).length,
+    1
+  );
+  assert.equal(modelRouting({ ...mr, codeReview: cr.replace(L4, 'model: sonnet') }).length, 1);
+  console.info('modelRouting self-check OK');
+
+  assert.deepEqual(codeReviewShape(cr), []);
+  assert.equal(codeReviewShape(cr + 'Use a Haiku agent').length, 1);
+  assert.equal(codeReviewShape(cr + 'If so, do not proceed.').length, 1);
+  assert.equal(codeReviewShape(cr.replace('   c. **Reviewer c', '   c. Reviewer c')).length, 1);
+  assert.equal(codeReviewShape(cr + '   a. **Reviewer a: again.**\n').length, 1);
+  console.info('codeReviewShape self-check OK');
+
+  assert.deepEqual(noCheckout({ codeReview: cr, reviewers }), []);
+  assert.deepEqual(noCheckout({ codeReview: cr.replace(L6, ''), reviewers }), [
+    'code-review lacks the read-only line',
+  ]);
+  assert.deepEqual(noCheckout({ codeReview: cr, reviewers: { ...reviewers, ops: sonnet } }), [
+    'ops lacks the read-only line',
+  ]);
+  console.info('noCheckout self-check OK');
+
+  const dev = `\`\`\`bash\n${L7}\n\`\`\`\n`;
+  assert.deepEqual(branchRecipe({ dev, tracked: { 'a.md': 'git switch -c x' } }), []);
+  assert.equal(branchRecipe({ dev: 'git switch trunk && git pull --ff-only', tracked: {} }).length, 1);
+  assert.equal(
+    branchRecipe({ dev, tracked: { 'a.md': 'git switch trunk && git pull --ff-only' } }).length,
+    1
+  );
+  console.info('branchRecipe self-check OK');
+
+  const known = new Set(['task', 'developer']);
+  assert.deepEqual(danglingNames({ a: 'run /harness:task then harness:developer' }, known), []);
+  assert.deepEqual(danglingNames({ a: 'harness:tester' }, known), ['a: harness:tester']);
+  const bins = new Set(['harness-config']);
+  assert.deepEqual(danglingTools({ a: '`harness-config get trunk`' }, bins), []);
+  assert.deepEqual(danglingTools({ a: 'run harness-gc' }, bins), ['a: harness-gc']);
+  console.info('references self-check OK');
+
+  const hooks = {
+    PreToolUse: [
+      { matcher: 'Edit|Write', hooks: [{ command: 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/guard-write.sh"' }] },
+    ],
+    Stop: [{ hooks: [{ command: 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/cost-tracker.mjs"' }] }],
+  };
+  assert.equal(wired(hooks, 'PreToolUse', 'guard-write', 'Write'), true);
+  assert.equal(wired(hooks, 'PreToolUse', 'guard-write', 'Bash'), false);
+  assert.equal(wired(hooks, 'Stop', 'cost-tracker'), true);
+  assert.equal(wired(hooks, 'SessionStart', 'session-banner'), false);
+  assert.deepEqual(badCommands(hooks), [
+    '.mjs run by bash: bash "${CLAUDE_PLUGIN_ROOT}/hooks/cost-tracker.mjs"',
+  ]);
+  assert.equal(badCommands({ Stop: [{ hooks: [{ command: 'bash .claude/hooks/x.sh' }] }] }).length, 1);
+  console.info('hooks self-check OK');
+}
+
+// process.exitCode, not process.exit(): exit() can cut a piped --json short (macOS pipes are async).
+if (process.argv.includes('--self-check')) selfCheck();
+else audit();
+
+function audit() {
+  // --- File checks over the plugin (and the project, when it has a harness config). ---
+  const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const P = (...p) => join(PLUGIN, ...p);
+  const read = (p) => {
+    try {
+      return readFileSync(p, 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const ls = (d) => {
+    try {
+      return readdirSync(d);
+    } catch {
+      return [];
+    }
+  };
+  const executable = (p) => existsSync(p) && (statSync(p).mode & 0o111) !== 0;
+  const frontName = (text) => /^---\n[\s\S]*?^name:\s*(\S+)/m.exec(text)?.[1];
+
+  const AGENTS = ['developer', 'security', 'qa', 'ops', 'docs'];
+  const SKILLS = [
+    'task',
+    'code-review',
+    'batch-reassess',
+    'handoff',
+    'sync-context',
+    'grill-with-docs',
+    'fanout',
+    'grilling',
+    'domain-modeling',
+    'wizard',
+    'benchmark',
+    'visual-pass',
+  ];
+  const HOOKS = [
+    'cost-tracker.mjs',
+    'merge-gate.sh',
+    'secret-scan.sh',
+    'retro-capture-nudge.sh',
+    'guard-write.sh',
+    'regen-context.sh',
+    'session-banner.sh',
+    'workflow-router.sh',
+  ];
+
+  const agent = (a) => read(P('agents', `${a}.md`));
+  const skill = (s) => read(P('skills', s, 'SKILL.md'));
+  const dev = agent('developer');
+  const task = skill('task');
+  const codeReview = skill('code-review');
+  const reviewerFiles = Object.fromEntries(['security', 'qa', 'ops'].map((a) => [a, agent(a)]));
+  const hook = (h) => read(P('hooks', h));
+
+  // Every Markdown file the plugin ships in agents/ and skills/.
+  const md = {};
+  for (const f of ls(P('agents'))) if (f.endsWith('.md')) md[`agents/${f}`] = read(P('agents', f));
+  for (const d of ls(P('skills')))
+    for (const f of ls(P('skills', d))) if (f.endsWith('.md')) md[`skills/${d}/${f}`] = read(P('skills', d, f));
+
+  const knownNames = new Set([
+    'routing', // the task skill's routing-section anchor, not an agent or skill
+    ...ls(P('agents')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)),
+    ...ls(P('skills')).filter((d) => existsSync(P('skills', d, 'SKILL.md'))),
+  ]);
+  const bins = new Set(ls(P('bin')).filter((f) => executable(P('bin', f))));
+  const nameFails = danglingNames(md, knownNames);
+  const toolFails = danglingTools(md, bins);
+  const repoPathRefs = Object.entries(md)
+    .filter(([, t]) => /\.claude\/hooks\/|(^|[^-])scripts\//m.test(t))
+    .map(([p]) => p);
+
+  const hooksJson = (() => {
+    try {
+      return JSON.parse(read(P('hooks', 'hooks.json'))).hooks || {};
+    } catch {
+      return {};
+    }
+  })();
+  const cmdFails = badCommands(hooksJson);
+  const hookFilesInJson = [
+    ...JSON.stringify(hooksJson).matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/((?:hooks|bin)\/[^"\\\s]+)/g),
+  ].map((m) => m[1]);
+  const missingHookTargets = hookFilesInJson.filter((f) => !existsSync(P(f)));
+
+  const routingFails = modelRouting({
+    dev,
+    task,
+    codeReview,
+    reviewers: { ...reviewerFiles, docs: agent('docs') },
+  });
+  const shapeFails = codeReviewShape(codeReview);
+  const checkoutFails = noCheckout({ codeReview, reviewers: reviewerFiles });
+  const recipeFails = branchRecipe({ dev, tracked: md });
+
+  // Each check: id, category, a boolean, and the one-line fix if it fails.
+  const checks = [
+    // --- Plugin shape ---
+    [
+      'agents present with plain names (invoked as harness:<role>)',
+      'Plugin',
+      AGENTS.every((a) => frontName(agent(a)) === a),
+      `agents/{${AGENTS.join(',')}}.md must exist with frontmatter name: <role> (no project prefix)`,
+    ],
+    [
+      'skills present with name = directory',
+      'Plugin',
+      SKILLS.every((s) => frontName(skill(s)) === s),
+      `skills/<name>/SKILL.md must exist with frontmatter name: <name> for: ${SKILLS.join(', ')}`,
+    ],
+    [
+      'harness:<name> references resolve to a plugin agent or skill',
+      'Plugin',
+      nameFails.length === 0,
+      `rename or add: ${nameFails.join('; ')}`,
+    ],
+    [
+      'bin tools named in agents/skills exist and are executable',
+      'Plugin',
+      toolFails.length === 0,
+      `add bin/<tool> (chmod +x) or fix the name: ${toolFails.join('; ')}`,
+    ],
+    [
+      'agents/skills call bin tools, not repo hook/script paths',
+      'Plugin',
+      repoPathRefs.length === 0,
+      `replace .claude/hooks/... and scripts/... with bin/harness-* in: ${repoPathRefs.join(', ')}`,
+    ],
+    [
+      'skill supporting files present (finding-tags, domain-modeling formats, wizard template)',
+      'Plugin',
+      existsSync(P('skills', 'task', 'finding-tags.md')) &&
+        existsSync(P('skills', 'domain-modeling', 'ADR-FORMAT.md')) &&
+        existsSync(P('skills', 'domain-modeling', 'CONTEXT-FORMAT.md')) &&
+        existsSync(P('skills', 'wizard', 'template.sh')),
+      'restore the supporting files the skills link to',
+    ],
+
+    // --- Guardrails (the hard floor: a change may never turn one of these red) ---
+    [
+      'task advisor checkpoint 0 (before Owner review) + spec advisor check tool',
+      'Guardrails',
+      /checkpoint 0 is enforced/.test(task) && /harness-spec-advisor-check/.test(task) && bins.has('harness-spec-advisor-check'),
+      'restore checkpoint 0 in skills/task/SKILL.md and bin/harness-spec-advisor-check',
+    ],
+    [
+      'scenario check tool present (change-proposal scenario IDs have tests)',
+      'Guardrails',
+      bins.has('harness-scenario-check') && /harness-scenario-check/.test(dev),
+      'restore bin/harness-scenario-check and the scenario-tests exit criterion in agents/developer.md',
+    ],
+    [
+      'guard-write wired (PreToolUse Edit|Write)',
+      'Guardrails',
+      wired(hooksJson, 'PreToolUse', 'guard-write', 'Edit') && wired(hooksJson, 'PreToolUse', 'guard-write', 'Write'),
+      'wire hooks/guard-write.sh in hooks/hooks.json as a PreToolUse hook on Edit|Write',
+    ],
+    [
+      'guard-write blocks .env + settings.json + configured globs',
+      'Guardrails',
+      /\.env/.test(hook('guard-write.sh')) &&
+        /settings\.json/.test(hook('guard-write.sh')) &&
+        /guardWrite/.test(hook('guard-write.sh')),
+      'guard-write.sh must hard-block .env*, .claude/settings.json, and the guardWrite.block globs from harness.json',
+    ],
+    [
+      'secret-scan hook wired (UserPromptSubmit)',
+      'Guardrails',
+      wired(hooksJson, 'UserPromptSubmit', 'secret-scan'),
+      'wire hooks/secret-scan.sh as a UserPromptSubmit hook',
+    ],
+    [
+      'merge-gate wired (PreToolUse Bash)',
+      'Guardrails',
+      wired(hooksJson, 'PreToolUse', 'merge-gate', 'Bash'),
+      'wire hooks/merge-gate.sh as a PreToolUse hook on Bash (blocks gh pr merge without stage markers)',
+    ],
+    [
+      'risk paths come from one list',
+      'Guardrails',
+      bins.has('harness-is-risk-path') &&
+        /harness-is-risk-path/.test(hook('guard-write.sh')) &&
+        /harness-is-risk-path/.test(hook('merge-gate.sh')) &&
+        /riskPaths|harness-is-risk-path/.test(hook('workflow-router.sh')),
+      'guard-write, merge-gate and workflow-router must all use bin/harness-is-risk-path / riskPaths (no copied glob lists)',
+    ],
+    [
+      'model routing: Opus dev default, Sonnet override off risk paths, Opus bug reviewer on dev=sonnet',
+      'Guardrails',
+      routingFails.length === 0,
+      `keep the task skill's harness-is-risk-path routing section and code-review's Opus bug reviewer: ${routingFails.join('; ')}`,
+    ],
+    [
+      'reviewers read-only: no-checkout line in code-review and security/qa/ops',
+      'Guardrails',
+      checkoutFails.length === 0,
+      `add the read-only line (${L6}): ${checkoutFails.join('; ')}`,
+    ],
+
+    // --- Reliability ---
+    [
+      'regen-context wired (PostToolUse Edit|Write)',
+      'Reliability',
+      wired(hooksJson, 'PostToolUse', 'regen-context', 'Write'),
+      'wire hooks/regen-context.sh as a PostToolUse hook so context fragments never go stale',
+    ],
+    [
+      'workflow-router wired (UserPromptSubmit)',
+      'Reliability',
+      wired(hooksJson, 'UserPromptSubmit', 'workflow-router'),
+      'wire hooks/workflow-router.sh as a UserPromptSubmit hook',
+    ],
+    [
+      'session-banner wired (SessionStart)',
+      'Reliability',
+      wired(hooksJson, 'SessionStart', 'session-banner'),
+      'wire hooks/session-banner.sh as a SessionStart hook',
+    ],
+    [
+      'hook commands plugin-rooted; .mjs hooks invoked with node, not bash',
+      'Reliability',
+      cmdFails.length === 0,
+      `use "\${CLAUDE_PLUGIN_ROOT}/hooks/<name>" and run .mjs with node: ${cmdFails.join('; ')}`,
+    ],
+    [
+      'every hooks.json target exists',
+      'Reliability',
+      missingHookTargets.length === 0,
+      `create: ${missingHookTargets.join(', ')}`,
+    ],
+
+    // --- Cost ---
+    [
+      'cost-tracker Stop hook wired',
+      'Cost',
+      wired(hooksJson, 'Stop', 'cost-tracker'),
+      'wire hooks/cost-tracker.mjs as a Stop hook',
+    ],
+    [
+      'cost-tracker dedups by message.id',
+      'Cost',
+      /message\.id|msg\.id/.test(hook('cost-tracker.mjs')),
+      'cost-tracker MUST dedup usage by message.id (naive per-content-block summing inflates ~2.6x)',
+    ],
+
+    // --- Pipeline / Agents ---
+    [
+      'task has Stage 1.5 (PR + code-review loop-back)',
+      'Pipeline',
+      /Stage 1\.5/.test(task) && /harness:code-review/.test(task),
+      'the task skill must keep Stage 1.5: open the PR + run /harness:code-review, loop findings back before the deeper reviews',
+    ],
+    [
+      'risk-path gate documented in task',
+      'Pipeline',
+      /riskPaths|risk-path list/.test(task) && task.includes('<mp>:security') && task.includes('<mp>:ops'),
+      'the task skill must reference the risk-path list and the stage markers the merge-gate checks',
+    ],
+    [
+      'branch recipe: origin/<trunk>, no `git switch <branch> && git pull`, never the prod branch as base',
+      'Pipeline',
+      recipeFails.length === 0 &&
+        !['developer', 'security', 'qa', 'ops'].some((a) => /git (switch main|diff main\.\.\.)/.test(agent(a))),
+      `all work branches off origin/<trunk>; a worktree cannot switch to the trunk. ${recipeFails.join('; ')}`,
+    ],
+    [
+      'code-review shape: three reviewers, no Haiku, no "do not proceed" step',
+      'Pipeline',
+      shapeFails.length === 0,
+      `skills/code-review/SKILL.md must keep exactly reviewers a, b and c: ${shapeFails.join('; ')}`,
+    ],
+    [
+      'developer is opus',
+      'Gating',
+      OPUS.test(dev),
+      'agents/developer.md must be an Opus model (pinned id, e.g. claude-opus-5-5)',
+    ],
+    [
+      'reviewer agent files stay sonnet; only the code-review bug reviewer is promoted, by override',
+      'Gating',
+      !['security', 'qa', 'ops', 'docs'].some((a) => OPUS.test(agent(a))),
+      'the review agent files stay sonnet, not opus: promote only the code-review bug reviewer via a model override',
+    ],
+    [
+      'test-discipline rule present (no test-only bypass in production code)',
+      'Gating',
+      /weaken production code|test-only|would this branch exist if there were no tests/i.test(dev),
+      'agents/developer.md must keep the "never weaken production code for tests" rule',
+    ],
+
+    // --- Memory ---
+    [
+      'context generator present',
+      'Memory',
+      bins.has('harness-gen-context'),
+      'bin/harness-gen-context must exist: it regenerates the context fragments',
+    ],
+  ];
+
+  for (const h of HOOKS)
+    checks.push([
+      `hook ${h} exists + executable`,
+      'Guardrails',
+      executable(P('hooks', h)),
+      `create hooks/${h} and chmod +x it`,
+    ]);
+
+  // --- Project policy, only inside a project that has .claude/harness.json. ---
+  const config = (...args) => {
+    try {
+      return {
+        code: 0,
+        out: execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'harness-config'), ...args], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim(),
+      };
+    } catch (e) {
+      return { code: e.status ?? 1, out: '', err: String(e.stderr || e.message).trim() };
+    }
+  };
+  const state = config('get', 'trunk');
+  let project = null;
+  if (state.code === 2) {
+    checks.push(['project harness.json valid', 'Project', false, state.err]);
+  } else if (state.code === 0) {
+    const root = config('root').out;
+    const R = (p) => join(root, p);
+    const riskPaths = config('get', 'riskPaths').out;
+    const steer = ['risk', 'strict']
+      .map((k) => config('get', `guardWrite.steer.${k}`).out)
+      .filter(Boolean);
+    const settings = (() => {
+      try {
+        return JSON.parse(read(R('.claude/settings.json')));
+      } catch {
+        return {};
+      }
+    })();
+    const allow = (settings.permissions?.allow || []).join('\n');
+    const deny = (settings.permissions?.deny || []).join('\n');
+    project = root;
+    checks.push(
+      [
+        'project risk-path list exists',
+        'Project',
+        !!riskPaths && existsSync(R(riskPaths)),
+        `create ${riskPaths || '.claude/risk-paths'} (one glob per line; README Contract §2)`,
+      ],
+      [
+        'project steer files named in harness.json exist',
+        'Project',
+        steer.every((f) => existsSync(R(f))),
+        `create the guardWrite.steer files: ${steer.filter((f) => !existsSync(R(f))).join(', ')}`,
+      ],
+      [
+        'project AGENTS.md or CLAUDE.md present',
+        'Project',
+        existsSync(R('AGENTS.md')) || existsSync(R('CLAUDE.md')),
+        'agents read project knowledge from AGENTS.md / CLAUDE.md',
+      ],
+      [
+        'project deny-list intact (force-push, rm -rf, .env read)',
+        'Project',
+        /git push --force/.test(deny) && /rm -rf/.test(deny) && /\.env/.test(deny),
+        'restore .claude/settings.json permissions.deny: git push --force*, rm -rf *, Read(./.env*)',
+      ],
+      [
+        'project allowlist has no blanket rm',
+        'Project',
+        !/Bash\(rm /.test(allow),
+        'never allowlist a blanket `rm` in .claude/settings.json',
+      ]
+    );
+  }
+
+  // --project-only: a vendored copy (scripts/harness/, run by pre-push) has no agents/skills beside it,
+  // so only the project's own policy checks apply there. No project config = nothing to audit = fail.
+  const only = process.argv.includes('--project-only');
+  const picked = checks.filter(([, category]) => !only || category === 'Project');
+  if (only && !picked.length) {
+    console.error('harness-audit --project-only: no .claude/harness.json here, nothing to audit');
+    process.exit(2);
+  }
+  const rows = picked.map(([id, category, pass, fix]) => ({ id, category, pass: !!pass, fix }));
+  const passed = rows.filter((r) => r.pass).length;
+  const score = Math.round((passed / rows.length) * 100);
+  const failed = rows.filter((r) => !r.pass);
+
+  if (process.argv.includes('--json')) {
+    console.info(
+      JSON.stringify(
+        { ts: new Date().toISOString(), plugin: PLUGIN, project, score, passed, total: rows.length, checks: rows },
+        null,
+        2
+      )
+    );
+  } else {
+    const byCat = {};
+    for (const r of rows) (byCat[r.category] ||= []).push(r);
+    console.info(`\nHarness audit — ${passed}/${rows.length} passed  (score ${score})`);
+    console.info(`  plugin: ${PLUGIN}${project ? `\n  project: ${project}` : ''}\n`);
+    for (const [cat, list] of Object.entries(byCat)) {
+      console.info(`  ${cat}`);
+      for (const r of list)
+        console.info(`    ${r.pass ? '✓' : '✗'} ${r.id}${r.pass ? '' : `\n        → ${r.fix}`}`);
+    }
+    if (failed.length) console.info(`\n${failed.length} FAILED — fix the → lines above.\n`);
+    else console.info(`\nAll green.\n`);
+  }
+
+  process.exitCode = failed.length;
+}

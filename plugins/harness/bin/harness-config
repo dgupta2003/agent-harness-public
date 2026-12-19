@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Reads the project's .claude/harness.json — the one per-project config every hook, script and
+// skill in this plugin uses. Three states:
+//   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
+//   exit 2  harness.json unreadable/invalid or a required key missing: callers fail closed.
+//   exit 0  value(s) printed.
+// Usage:
+//   harness-config root                      project root
+//   harness-config plugin-root               this plugin's install dir (works without a project config)
+//   harness-config get <key[.sub]>           one value: strings raw, arrays one item per line, objects JSON
+//   harness-config sh <key[.sub]>...         HC_<key_sub>='value' lines for `eval` (arrays space-joined)
+//   harness-config --self-check
+import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const REQUIRED = ['prefix', 'trunk'];
+const defaults = (c, root) => ({
+  name: c.prefix,
+  prod: 'main',
+  repo: repoFromGit(root),
+  riskPaths: '.claude/risk-paths',
+  markerPrefix: c.prefix,
+  contextSource: '.context.md',
+  contextDir: '.claude/context',
+  commands: {},
+  backlog: { blockerLabel: 'p0-blocker' },
+  mergeGate: {
+    enabled: false,
+    stages: ['code-review', 'security', 'qa', 'ops'],
+    naLine: 'n/a: no money/auth/rules path',
+  },
+  guardWrite: { block: [], steer: {} },
+  retro: { paths: ['src/'] },
+  // On by default (owner, 2026-12-18): new specs carry `## Benchmark`; `since` keeps older specs exempt.
+  benchmark: { required: true, since: '2026-12-18' },
+  visual: { widths: [375, 768, 1440] },
+  docsPaths: ['specs/**', 'docs/**', '*.md'],
+  staleWatch: ['.claude'],
+});
+
+function repoFromGit(root) {
+  try {
+    const url = execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return url.replace(/^(https:\/\/github\.com\/|git@github\.com:)/, '').replace(/\.git$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function projectRoot(env = process.env, cwd = process.cwd()) {
+  if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return cwd;
+  }
+}
+
+// Returns { state: 'off' | 'invalid' | 'ok', config?, error? }
+export function load(root) {
+  const file = join(root, '.claude', 'harness.json');
+  if (!existsSync(file)) return { state: 'off' };
+  let c;
+  try {
+    c = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { state: 'invalid', error: `${file}: ${e.message}` };
+  }
+  if (!c || typeof c !== 'object' || Array.isArray(c))
+    return { state: 'invalid', error: `${file}: not a JSON object` };
+  const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]);
+  if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
+  return { state: 'ok', config: merge(defaults(c, root), c) };
+}
+
+function merge(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    out[k] =
+      v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object'
+        ? merge(base[k], v)
+        : v;
+  }
+  return out;
+}
+
+export function get(config, key) {
+  return key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), config);
+}
+
+const fmt = (v, sep) =>
+  v == null ? '' : Array.isArray(v) ? v.join(sep) : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const shq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+function main(argv) {
+  const [cmd, ...keys] = argv;
+  if (cmd === '--self-check') return selfCheck();
+  if (cmd === 'plugin-root') return void console.log(PLUGIN_ROOT);
+  const root = projectRoot();
+  if (cmd === 'root') return void console.log(root);
+  const r = load(root);
+  if (r.state === 'off') process.exit(3);
+  if (r.state === 'invalid') {
+    console.error(`harness-config: ${r.error} — the harness fails closed until this is fixed.`);
+    process.exit(2);
+  }
+  if (cmd === 'get' && keys.length === 1) return void console.log(fmt(get(r.config, keys[0]), '\n'));
+  if (cmd === 'sh' && keys.length) {
+    for (const k of keys) console.log(`HC_${k.replace(/\W/g, '_')}=${shq(fmt(get(r.config, k), ' '))}`);
+    return;
+  }
+  console.error('usage: harness-config root | plugin-root | get <key> | sh <key>... | --self-check');
+  process.exit(64);
+}
+
+function selfCheck() {
+  const assert = (c, m) => {
+    if (!c) throw new Error(`self-check: ${m}`);
+  };
+  const c = merge(defaults({ prefix: 'x' }, '/nonexistent'), {
+    prefix: 'x',
+    trunk: 'staging',
+    mergeGate: { enabled: true },
+  });
+  assert(c.markerPrefix === 'x', 'markerPrefix defaults to prefix');
+  assert(c.mergeGate.enabled === true && c.mergeGate.stages.length === 4, 'deep merge keeps defaults');
+  assert(get(c, 'mergeGate.naLine').startsWith('n/a'), 'dotted get');
+  assert(c.benchmark.required === true && c.visual.widths.length === 3, 'benchmark on by default; visual widths');
+  assert(fmt(['a', 'b'], ' ') === 'a b' && shq("it's") === `'it'\\''s'`, 'formatting');
+  assert(load('/nonexistent').state === 'off', 'absent file is off');
+  // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
+  assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
+  console.log('harness-config self-check ok');
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('harness-config'))
+  main(process.argv.slice(2));

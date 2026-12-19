@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+// Create one lane: a worktree on a new branch off origin/<trunk>, with its context dir generated and its
+// dependencies in place (design 2026-12-18 pilot-throughput, #9). Replaces three manual steps in the task
+// skill (Stage 1) and fan-out.
+//
+//   harness-lane <branch> [--no-deps]
+//   harness-lane --self-check
+//
+// 1. Config from the MAIN checkout's .claude/harness.json (works from inside any worktree).
+// 2. git fetch origin <trunk> (a failed fetch warns and uses the existing origin/<trunk>).
+// 3. git worktree add -b <branch> <main>/.claude/worktrees/<branch with / -> -> origin/<trunk>;
+//    refuses if the path or the local branch already exists.
+// 4. contextSource present in the worktree -> run harness-gen-context there (failure only warns).
+// 5. Dependencies (skip with --no-deps): if the worktree's lockfile is byte-identical to the main
+//    checkout's and <main>/node_modules is a real dir, clone it copy-on-write (cp -c on APFS,
+//    cp --reflink=auto on GNU) — never a symlink. Else commands.install, else `npm ci` if package.json.
+//    The install runs with the Node the project pins (.nvmrc / .node-version major, newest nvm match;
+//    a pinned major that is not installed stops the lane before installing, #25).
+// Progress goes to stderr; the worktree's absolute path is the LAST line of stdout.
+// Exit: 0 ok, 1 refused / install failed, 2 harness off or invalid, no origin/<trunk>, bad usage.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { load } from './harness-config';
+
+export const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb'];
+// The record a package manager writes into node_modules on install (review #23, finding 6): clone only
+// when it exists and is at least as new as the main checkout's lockfile, i.e. node_modules was installed
+// from that lockfile. No known record (bun) => always install.
+export const INSTALL_RECORD = {
+  'package-lock.json': ['.package-lock.json'],
+  'pnpm-lock.yaml': ['.modules.yaml'],
+  'yarn.lock': ['.yarn-state.yml', '.yarn-integrity'],
+  'bun.lockb': [],
+};
+// The Node a project pins (#25): `.nvmrc` or `.node-version` holding a version number ("22", "v22.23.3",
+// "22.1"). The install runs with the newest nvm-installed Node of that major. An alias ("lts/*", "node")
+// is not resolved: the Node on PATH is used and the lane says so.
+export const PIN_FILES = ['.nvmrc', '.node-version'];
+export function pinnedMajor(text) {
+  const m = /^v?(\d+)(?:\.\d+){0,2}$/.exec(String(text).trim());
+  return m ? m[1] : null;
+}
+export function newestMatching(versionDirs, major) {
+  const parsed = versionDirs
+    .map((d) => [d, /^v(\d+)\.(\d+)\.(\d+)$/.exec(d)])
+    .filter(([, m]) => m && m[1] === major)
+    .map(([d, m]) => [d, m.slice(1).map(Number)]);
+  parsed.sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return parsed.length ? parsed[parsed.length - 1][0] : null;
+}
+
+export function installedFrom(lockMtime, recordMtimes) {
+  return recordMtimes.some((m) => m >= lockMtime);
+}
+export const laneDir = (branch) => branch.replace(/\//g, '-');
+
+/** Pure: the first lockfile present in both checkouts decides; returns it if byte-identical, else null. */
+export function cloneLock(present) {
+  const hit = LOCKFILES.find((f) => present[f]?.wt && present[f]?.main);
+  return hit && present[hit].same ? hit : null;
+}
+
+/** Pure: the install command, or '' for none. */
+export const installCmd = (configured, hasPackageJson) => configured || (hasPackageJson ? 'npm ci' : '');
+
+const say = (m) => console.error(`harness-lane: ${m}`);
+const die = (code, m) => {
+  say(m);
+  process.exit(code);
+};
+const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const ok = (cmd, a, opts = {}) => spawnSync(cmd, a, { stdio: 'ignore', ...opts }).status === 0;
+
+function main(argv) {
+  if (argv.includes('--self-check')) return selfCheck();
+  const noDeps = argv.includes('--no-deps');
+  const pos = argv.filter((a) => a !== '--no-deps');
+  if (pos.length !== 1 || pos[0].startsWith('-')) die(2, 'usage: harness-lane <branch> [--no-deps]');
+  const branch = pos[0];
+
+  let root;
+  try {
+    // The main checkout is the first entry of `git worktree list` (review finding 8: the parent of the
+    // common git dir is wrong under --separate-git-dir or in submodules).
+    root = git('worktree', 'list', '--porcelain').split('\n')[0].replace(/^worktree /, '');
+  } catch {
+    die(2, 'not inside a git repository');
+  }
+  const cfg = load(root);
+  if (cfg.state === 'off') die(2, 'harness off: no .claude/harness.json');
+  if (cfg.state === 'invalid') die(2, cfg.error);
+  const { trunk, contextSource, commands = {} } = cfg.config;
+
+  if (!ok('git', ['check-ref-format', '--branch', branch])) die(1, `"${branch}" is not a valid branch name`);
+  const wt = join(root, '.claude', 'worktrees', laneDir(branch));
+  if (existsSync(wt)) die(1, `${wt} already exists — pick another branch name or remove that worktree`);
+  if (ok('git', ['-C', root, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`]))
+    die(1, `branch ${branch} already exists locally`);
+
+  if (ok('git', ['-C', root, 'fetch', '-q', 'origin', trunk])) say(`fetched origin/${trunk}`);
+  else say(`warning: fetch of origin/${trunk} failed; using the existing ref`);
+  if (!ok('git', ['-C', root, 'rev-parse', '--verify', '-q', `origin/${trunk}`]))
+    die(2, `origin/${trunk} does not resolve`);
+
+  try {
+    // --no-track (review finding 5): without it the lane's upstream is origin/<trunk>, and a plain
+    // `git push` (push.default=upstream) would land on the trunk. The first push sets it with -u.
+    git('-C', root, 'worktree', 'add', '-q', '--no-track', '-b', branch, wt, `origin/${trunk}`);
+  } catch (e) {
+    die(1, `git worktree add failed: ${e.stderr || e.message}`);
+  }
+  say(`worktree ${wt} on ${branch} from origin/${trunk}`);
+
+  if (existsSync(join(wt, contextSource))) {
+    const gen = join(dirname(fileURLToPath(import.meta.url)), 'harness-gen-context');
+    const r = spawnSync(gen, [], { cwd: wt, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: wt } });
+    say(r.status === 0 ? 'context generated' : `warning: harness-gen-context failed: ${(r.stderr || '').trim()}`);
+  }
+
+  if (noDeps) say('dependencies skipped (--no-deps)');
+  else deps(root, wt, commands.install);
+
+  console.log(wt);
+}
+
+function deps(root, wt, configured) {
+  const present = {};
+  for (const f of LOCKFILES) {
+    const m = existsSync(join(root, f));
+    const w = existsSync(join(wt, f));
+    present[f] = { main: m, wt: w, same: m && w && ok('cmp', ['-s', join(root, f), join(wt, f)]) };
+  }
+  const lock = cloneLock(present);
+  const src = join(root, 'node_modules');
+  const dst = join(wt, 'node_modules');
+  let realDir = false;
+  try {
+    realDir = lstatSync(src).isDirectory(); // lstat: a symlinked node_modules is not cloned
+  } catch {}
+  const mtime = (f) => {
+    try {
+      return statSync(f).mtimeMs;
+    } catch {
+      return null;
+    }
+  };
+  const fresh =
+    lock &&
+    installedFrom(
+      mtime(join(root, lock)) ?? Infinity,
+      INSTALL_RECORD[lock].map((r) => mtime(join(src, r))).filter((m) => m !== null)
+    );
+  if (lock && realDir && !fresh) say(`node_modules has no install record newer than ${lock}; installing instead of cloning`);
+  if (lock && realDir && fresh) {
+    if (ok('cp', ['-c', '-R', src, dst]) || ok('cp', ['-R', '--reflink=auto', src, dst]))
+      return say(`node_modules cloned (${lock} matches)`);
+    say('warning: node_modules clone failed; installing instead');
+  }
+  const cmd = installCmd(configured, existsSync(join(wt, 'package.json')));
+  if (!cmd) return say('no install command and no package.json; dependencies skipped');
+  const pathEnv = nodePath(wt);
+  say(`installing: ${cmd}`);
+  const r = spawnSync('sh', ['-c', cmd], {
+    cwd: wt,
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+    env: { ...process.env, PATH: pathEnv },
+  });
+  if (r.status !== 0) {
+    const tail = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-20).join('\n');
+    die(1, `install failed (${cmd}):\n${tail}\nworktree left at ${wt}`);
+  }
+  say('dependencies installed');
+}
+
+// PATH for the install: the pinned Node's bin first, else PATH unchanged. Exits when the pin names a
+// major that nvm doesn't have (installing with the wrong Node fails late and confusingly).
+function nodePath(wt) {
+  const file = PIN_FILES.find((f) => existsSync(join(wt, f)));
+  if (!file) return process.env.PATH;
+  const text = readFileSync(join(wt, file), 'utf8').trim();
+  const major = pinnedMajor(text);
+  if (!major) {
+    say(`${file} says "${text}" (an alias, not resolved); installing with the Node on PATH`);
+    return process.env.PATH;
+  }
+  const nvm = process.env.NVM_DIR || join(homedir(), '.nvm');
+  let dirs = [];
+  try {
+    dirs = readdirSync(join(nvm, 'versions', 'node'));
+  } catch {}
+  const v = newestMatching(dirs, major);
+  if (!v)
+    die(1, `the project needs Node ${major} (${file}); none in ${join(nvm, 'versions', 'node')}. Run: nvm install ${major}\nworktree left at ${wt}`);
+  say(`installing with Node ${v} (${file})`);
+  return `${join(nvm, 'versions', 'node', v, 'bin')}:${process.env.PATH}`;
+}
+
+function selfCheck() {
+  const assert = (c, m) => {
+    if (!c) throw new Error(`self-check: ${m}`);
+  };
+  assert(laneDir('feat/a/b') === 'feat-a-b' && laneDir('x') === 'x', 'branch -> dir name');
+  const p = (wt, main, same) => ({ wt, main, same });
+  assert(cloneLock({ 'package-lock.json': p(true, true, true) }) === 'package-lock.json', 'identical lock clones');
+  assert(cloneLock({ 'package-lock.json': p(true, true, false) }) === null, 'differing lock installs');
+  assert(cloneLock({ 'package-lock.json': p(true, false, false) }) === null, 'lock only in worktree installs');
+  assert(
+    cloneLock({ 'package-lock.json': p(true, true, false), 'yarn.lock': p(true, true, true) }) === null,
+    'first shared lockfile decides'
+  );
+  assert(cloneLock({ 'pnpm-lock.yaml': p(true, true, true) }) === 'pnpm-lock.yaml', 'later lockfile in order');
+  assert(installedFrom(100, [100]) && installedFrom(100, [5, 200]) && !installedFrom(100, [50]) && !installedFrom(100, []), 'install record freshness');
+  assert(pinnedMajor('22\n') === '22' && pinnedMajor('v22.23.3') === '22' && pinnedMajor('22.1') === '22', 'pin parse');
+  assert(pinnedMajor('lts/*') === null && pinnedMajor('node') === null, 'aliases not resolved');
+  assert(newestMatching(['v20.1.0', 'v22.1.0', 'v22.10.2', 'v22.9.0'], '22') === 'v22.10.2', 'numeric sort');
+  assert(newestMatching(['v20.1.0'], '22') === null, 'no match');
+  assert(installCmd('', true) === 'npm ci' && installCmd('', false) === '' && installCmd('x', false) === 'x', 'install cmd');
+  console.log('harness-lane self-check ok');
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('harness-lane'))
+  main(process.argv.slice(2));

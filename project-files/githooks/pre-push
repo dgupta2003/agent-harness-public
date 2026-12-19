@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Pre-push gate. Committed into the project as .githooks/pre-push; enable once with:
+#   git config core.hooksPath .githooks
+#
+# Without paid branch protection CI can report but cannot block a merge. This catches the honest
+# mistake — "pushed without running type-check" — before the code ever leaves the machine, which is
+# earlier than a required status check would anyway.
+#
+# Finding the harness tools: a git hook never sees the plugin's bin/ (that is on PATH only for
+# Claude's Bash tool), so the project vendors them: the sync step copies plugins/harness/bin/* and
+# its package.json into scripts/harness/. HARNESS_BIN overrides that directory (e.g. a plugin
+# checkout while developing the harness).
+#
+# Project commands come from .claude/harness.json: commands.typecheck, commands.lint, commands.test.
+# An unset command is reported as skipped. No harness.json, or an invalid one, aborts the push.
+#
+# Deliberately bypassable with `git push --no-verify`. It guards against
+# forgetting, not against you.
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# A push that only deletes remote refs ships no code: skip the gates. Git feeds one
+# "<local ref> <local sha> <remote ref> <remote sha>" line per ref; a delete has an all-zero
+# local sha. A tty or empty stdin runs the gates as before. (bash 3.2: no mapfile.)
+Z=0000000000000000000000000000000000000000
+ranges=""   # "<remote sha> <local sha>" per pushed (non-delete) ref, for the docs-only check (#17)
+if [ ! -t 0 ]; then
+  n=0; dels=0
+  # shellcheck disable=SC2034  # lref/rref only position the fields
+  while read -r lref lsha rref rsha; do
+    n=$((n + 1))
+    if [ "$lsha" = "$Z" ]; then dels=$((dels + 1)); else ranges="$ranges$rsha $lsha
+"; fi
+  done
+  if [ "$n" -gt 0 ] && [ "$dels" -eq "$n" ]; then
+    echo "pre-push: delete only, skipped"
+    exit 0
+  fi
+fi
+
+hb="${HARNESS_BIN:-scripts/harness}"
+if [ ! -x "$hb/harness-config" ]; then
+  echo "pre-push: harness tools not found in $hb/ (vendor them into scripts/harness/ or set HARNESS_BIN)"
+  exit 1
+fi
+# The project being pushed is this checkout (a worktree too), not CLAUDE_PROJECT_DIR.
+cfg=$(CLAUDE_PROJECT_DIR='' "$hb/harness-config" sh trunk commands.typecheck commands.lint commands.test 2>&1)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  [ "$rc" -eq 3 ] && cfg="no .claude/harness.json"
+  echo "pre-push: harness config: $cfg"
+  exit 1
+fi
+HC_trunk='' HC_commands_typecheck='' HC_commands_lint='' HC_commands_test=''
+eval "$cfg"
+
+# Docs-only push (#17): when every pushed range touches only docs paths (harness-docs-only, the same
+# check merge-gate uses), skip type-check, lint and tests; harness, advisor and scenarios still run, and
+# CI runs everything. A new branch is compared with origin/<trunk>. Anything unknown runs everything.
+docs_only=0
+if [ -n "$ranges" ] && [ -x "$hb/harness-docs-only" ]; then
+  docs_only=1
+  while read -r rsha lsha; do
+    [ -n "$lsha" ] || continue
+    if [ "$rsha" = "$Z" ]; then
+      base=$(git merge-base "origin/$HC_trunk" "$lsha" 2>/dev/null) || { docs_only=0; break; }
+    else
+      base=$rsha
+    fi
+    CLAUDE_PROJECT_DIR='' "$hb/harness-docs-only" "$base" "$lsha" >/dev/null 2>&1 || { docs_only=0; break; }
+  done <<EOF
+$ranges
+EOF
+fi
+
+fail=0
+run() {
+  printf '  %-14s' "$1"
+  if [ -z "$2" ]; then
+    echo "skipped (not set in .claude/harness.json)"
+    return
+  fi
+  if out=$(eval "$2" 2>&1); then
+    echo "ok"
+  else
+    echo "FAILED"
+    echo "$out" | tail -20
+    fail=1
+  fi
+}
+
+echo "pre-push:"
+
+if [ "$docs_only" = 1 ]; then
+  echo "  type-check, lint, test  skipped (docs-only push)"
+else
+  run "type-check" "$HC_commands_typecheck"
+  run "lint"       "$HC_commands_lint"
+  run "test"       "$HC_commands_test"
+fi
+run "harness"    "CLAUDE_PROJECT_DIR='' '$hb/harness-audit' --project-only >/dev/null"
+run "advisor"    "'$hb/harness-spec-advisor-check'"
+run "scenarios"  "'$hb/harness-scenario-check'"
+
+if [ "$fail" -ne 0 ]; then
+  echo
+  echo "Push aborted. Fix the above, or bypass with: git push --no-verify"
+  exit 1
+fi
+
+exit 0

@@ -1,0 +1,13 @@
+# Risk paths: one bash glob per line, repo-relative, `*` spans `/`. `!glob` excludes (checked first).
+# Edits here get the stronger model, a security review, and the merge gate's full stage list.
+src/app/api/payments/*
+src/app/api/webhooks/*
+src/lib/auth/*
+src/lib/db/rules/*
+.github/workflows/*
+.githooks/*
+scripts/harness/*
+!src/lib/auth/*.test.ts
+
+# @strict-paths — matches below are "strict-only": the highest bar (steer-strict.md is injected on edit).
+src/lib/payments/ledger.ts

@@ -1,0 +1,24 @@
+# Fixture risk-path list for tests/hooks.test.mjs: the lines the tests need, copied from the
+# project list this harness was ported from (same format: bash globs, `!` excludes, strict block).
+
+src/lib/payments/*
+src/app/api/webhooks/*
+
+scripts/*
+!scripts/acme-[!w]*
+!scripts/gen-context-memory.mjs
+
+# @strict-paths — keep this block last.
+src/middleware.ts
+storage.rules
+next.config.mjs
+src/lib/csp.ts
+src/lib/rate-limit.ts
+src/lib/guardians/*
+src/lib/share/*
+src/app/api/unsubscribe/*
+src/lib/db/*
+.claude/hooks/*
+.claude/settings.json
+.claude/money-paths
+scripts/acme-worktree-gc.mjs

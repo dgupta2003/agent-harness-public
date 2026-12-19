@@ -1,0 +1,232 @@
+// Every plugins/harness/bin tool: its --self-check passes, and a smoke run in a throwaway project.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'harness', 'bin');
+const TOOLS = readdirSync(BIN).filter((f) =>
+  readFileSync(join(BIN, f), 'utf8').includes('--self-check')
+);
+
+// CLAUDE_PROJECT_DIR from a surrounding session must not leak into the fixtures.
+const baseEnv = { ...process.env, CLAUDE_PROJECT_DIR: '' };
+const run = (tool, args, cwd, env = {}) =>
+  spawnSync(join(BIN, tool), args, { cwd, encoding: 'utf8', env: { ...baseEnv, ...env } });
+
+function project({ config = { prefix: 'acme', trunk: 'staging' } } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-bin-'));
+  execFileSync('git', ['init', '-q', dir]);
+  if (config) {
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify(config));
+  }
+  return dir;
+}
+const put = (dir, rel, text) => {
+  mkdirSync(dirname(join(dir, rel)), { recursive: true });
+  writeFileSync(join(dir, rel), text);
+};
+
+describe('self-checks', () => {
+  test('every tool with logic has one', () => {
+    for (const t of [
+      'harness-gen-context',
+      'harness-marker',
+      'harness-scenario-check',
+      'harness-spec-advisor-check',
+      'harness-worktree-gc',
+      'harness-cost-report',
+      'harness-audit-gate',
+    ])
+      assert.ok(TOOLS.includes(t), t);
+  });
+  for (const t of TOOLS) {
+    test(t, () => {
+      const r = run(t, ['--self-check'], tmpdir());
+      assert.equal(r.status, 0, r.stderr);
+    });
+  }
+});
+
+describe('harness off (no harness.json)', () => {
+  const dir = project({ config: null });
+  for (const [t, code] of [
+    ['harness-worktree-gc', 0],
+    ['harness-gen-context', 0],
+    ['harness-scenario-check', 2],
+    ['harness-spec-advisor-check', 2],
+    ['harness-audit-gate', 2],
+    ['harness-marker', 2],
+  ]) {
+    test(`${t} exits ${code}`, () => {
+      const args = t === 'harness-marker' ? ['1', 'qa', '--body-file', '/dev/null'] : [];
+      const r = run(t, args, dir);
+      assert.equal(r.status, code, r.stderr);
+      assert.match(r.stderr, /^harness off: no \.claude\/harness\.json\n$/);
+    });
+  }
+  test('invalid harness.json fails closed with 2', () => {
+    const bad = project({ config: { prefix: 'acme' } });
+    for (const t of ['harness-scenario-check', 'harness-worktree-gc', 'harness-gen-context']) {
+      const r = run(t, [], bad);
+      assert.equal(r.status, 2, t);
+      assert.match(r.stderr, /missing trunk/, t);
+    }
+  });
+});
+
+describe('smoke runs', () => {
+  test('gen-context writes fragments, INDEX and TEMPLATE into contextDir', () => {
+    const dir = project();
+    put(dir, '.context.md', '# Log\n## Phase 1 — a\nfirst\n### Problem\n## Notes\nn\n');
+    const r = run('harness-gen-context', [], join(dir, '.claude'));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /wrote 2 fragments \+ INDEX\.md .* to \.claude\/context\//);
+    const out = join(dir, '.claude', 'context');
+    assert.deepEqual(readdirSync(out).sort(), ['INDEX.md', 'TEMPLATE.md', 'notes.md', 'phase-01.md']);
+    assert.match(readFileSync(join(out, 'TEMPLATE.md'), 'utf8'), /### Problem/);
+    const custom = project({ config: { prefix: 'p', trunk: 't', contextSource: 'LOG.md', contextDir: 'ctx' } });
+    assert.equal(run('harness-gen-context', [], custom).status, 1, 'missing source fails');
+    assert.doesNotMatch(run('harness-gen-context', [], custom).stderr, /git-ignored/);
+    put(custom, 'LOG.md', '## A\nx\n');
+    assert.equal(run('harness-gen-context', [], custom).status, 0);
+    assert.ok(existsSync(join(custom, 'ctx', 'a.md')));
+  });
+
+  test('scenario-check: due scenario needs a test title', () => {
+    const dir = project();
+    assert.equal(run('harness-scenario-check', [], dir).status, 0, 'no specs/changes passes');
+    put(
+      dir,
+      'specs/changes/2026-12-01-feat/proposal.md',
+      'Status: building (#5)\n\n| ID | WHEN | Check | PR |\n|---|---|---|---|\n| feat-S1 | a | test | 1 |\n'
+    );
+    const miss = run('harness-scenario-check', [], dir);
+    assert.equal(miss.status, 1);
+    assert.match(miss.stderr, /feat: feat-S1 has no test/);
+    put(dir, 'src/__tests__/a.test.ts', "it('[feat-S1] works', () => {})\n");
+    const ok = run('harness-scenario-check', [], join(dir, 'src'));
+    assert.equal(ok.status, 0, ok.stderr);
+  });
+
+  test('spec-advisor-check: dated spec needs an advisor section', () => {
+    const dir = project();
+    assert.equal(run('harness-spec-advisor-check', [], dir).status, 0, 'no specs/ passes');
+    put(dir, 'specs/2026-12-01-x.md', '# X\n');
+    const miss = run('harness-spec-advisor-check', [], dir);
+    assert.equal(miss.status, 1);
+    assert.match(miss.stderr, /2026-12-01-x\.md/);
+    put(dir, 'specs/2026-12-01-x.md', '# X\n## Advisor review\nok\n');
+    assert.equal(run('harness-spec-advisor-check', [], dir).status, 0);
+  });
+
+  test('spec-advisor-check: new specs need ## Benchmark by default (n/a allowed; plans, older specs exempt)', () => {
+    const dir = project();
+    const A = '## Advisor review\nok\n';
+    put(dir, 'specs/2026-12-20-feat-x.md', `# X\n${A}`);
+    put(dir, 'specs/changes/2026-12-20-y/proposal.md', `# Y\n${A}`);
+    put(dir, 'specs/2026-12-20-x.plan.md', `# plan\n${A}`);
+    put(dir, 'specs/2026-12-01-old-design.md', `# old\n${A}`);
+    const miss = run('harness-spec-advisor-check', [], dir);
+    assert.equal(miss.status, 1);
+    assert.match(miss.stderr, /## Benchmark/);
+    assert.match(miss.stderr, /2026-12-20-feat-x\.md/);
+    assert.match(miss.stderr, /specs\/changes\/2026-12-20-y\/proposal\.md/);
+    assert.doesNotMatch(miss.stderr, /plan\.md|old-design/);
+    put(dir, 'specs/2026-12-20-feat-x.md', `# X\n${A}## Benchmark\nSee docs/research/x.md\n`);
+    put(dir, 'specs/changes/2026-12-20-y/proposal.md', `# Y\n${A}## Benchmark\nn/a: one-line fix\n`);
+    const ok = run('harness-spec-advisor-check', [], dir);
+    assert.equal(ok.status, 0, ok.stderr);
+  });
+
+  test('spec-advisor-check: benchmark.required false turns the rule off; benchmark.since moves the cutoff', () => {
+    const off = project({ config: { prefix: 'p', trunk: 't', benchmark: { required: false } } });
+    put(off, 'specs/2026-12-20-feat-x.md', '# X\n## Advisor review\nok\n');
+    assert.equal(run('harness-spec-advisor-check', [], off).status, 0);
+    const later = project({ config: { prefix: 'p', trunk: 't', benchmark: { since: '2027-01-01' } } });
+    put(later, 'specs/2026-12-20-feat-x.md', '# X\n## Advisor review\nok\n');
+    assert.equal(run('harness-spec-advisor-check', [], later).status, 0);
+  });
+
+  test('spec-advisor-check: no advisor.since checks every dated spec; advisor.since exempts older ones', () => {
+    const all = project({ config: { prefix: 'p', trunk: 't', benchmark: { required: false } } });
+    put(all, 'specs/2020-01-01-ancient.md', '# old\n');
+    const miss = run('harness-spec-advisor-check', [], all);
+    assert.equal(miss.status, 1);
+    assert.match(miss.stderr, /2020-01-01-ancient\.md/);
+    const cut = project({ config: { prefix: 'p', trunk: 't', benchmark: { required: false }, advisor: { since: '2026-10-15' } } });
+    put(cut, 'specs/2026-10-14-old.md', '# old\n');
+    put(cut, 'specs/changes/2026-10-01-z/proposal.md', '# z\n');
+    assert.equal(run('harness-spec-advisor-check', [], cut).status, 0);
+    put(cut, 'specs/2026-10-15-new.md', '# new\n');
+    assert.equal(run('harness-spec-advisor-check', [], cut).status, 1);
+  });
+
+  test('audit-gate: allowlist file from config, blocks the rest', () => {
+    const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
+    const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });
+    put(dir, 'audit.json', JSON.stringify({ vulnerabilities: { pkg: { via: [via('G-1')] } } }));
+    const blocked = run('harness-audit-gate', ['audit.json'], dir);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /BLOCKED {2}G-1/);
+    put(dir, 'sec/allow.json', JSON.stringify({ 'G-1': { issue: '#7', reason: 'r' } }));
+    const allowed = run('harness-audit-gate', ['audit.json'], dir);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(allowed.stdout, /allowed {2}G-1 .* -> #7/);
+    put(dir, 'err.json', JSON.stringify({ error: { code: 'ENOTFOUND' } }));
+    assert.equal(run('harness-audit-gate', ['err.json'], dir).status, 1, 'npm error fails closed');
+  });
+
+  test('worktree-gc: dry run in a plain checkout', () => {
+    const dir = project();
+    const r = run('harness-worktree-gc', [], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /free disk: [\d.]+ GB/);
+    assert.equal(run('harness-worktree-gc', ['--check-free=0'], dir).status, 0);
+  });
+
+  test('marker: posts the configured prefix through gh', () => {
+    const dir = project();
+    const fake = mkdtempSync(join(tmpdir(), 'harness-gh-'));
+    const got = join(fake, 'body');
+    writeFileSync(join(fake, 'gh'), `#!/bin/sh\necho "$*" > "${got}.args"\ncat > "${got}"\n`, {
+      mode: 0o755,
+    });
+    put(dir, 'body.md', 'all good\n');
+    const r = run('harness-marker', ['12', 'qa', '--body-file', 'body.md'], dir, {
+      PATH: `${fake}:${process.env.PATH}`,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(got, 'utf8'), '<!-- acme:qa -->\nall good\n');
+    assert.equal(readFileSync(`${got}.args`, 'utf8').trim(), 'pr comment 12 --body-file -');
+    const na = run('harness-marker', ['12', 'security', '--na'], dir, {
+      PATH: `${fake}:${process.env.PATH}`,
+    });
+    assert.equal(na.status, 0, na.stderr);
+    assert.equal(readFileSync(got, 'utf8'), '<!-- acme:security -->\nn/a: no money/auth/rules path\n');
+  });
+
+  test('cost-report: groups ~/.claude/metrics/costs.jsonl by branch', () => {
+    const home = mkdtempSync(join(tmpdir(), 'harness-home-'));
+    put(
+      home,
+      '.claude/metrics/costs.jsonl',
+      [
+        { branch: 'a', approx_usd: 1, tokens: { output: 5 } },
+        { branch: 'a', approx_usd: 2 },
+        'not json',
+      ]
+        .map((x) => (typeof x === 'string' ? x : JSON.stringify(x)))
+        .join('\n')
+    );
+    const r = run('harness-cost-report', ['--json'], tmpdir(), { HOME: home });
+    assert.equal(r.status, 0, r.stderr);
+    const { totals } = JSON.parse(r.stdout);
+    assert.equal(totals.sessions, 2);
+    assert.equal(totals.usd, 3);
+  });
+});

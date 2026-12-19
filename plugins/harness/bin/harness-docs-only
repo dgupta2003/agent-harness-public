@@ -1,0 +1,158 @@
+#!/usr/bin/env node
+// Can the commits base..head change behaviour? Exit 0 when every changed path is a docs path, so the
+// merge gate may carry an advisor marker across them (#15) and pre-push may skip type-check, lint and
+// tests (#17). One definition, used by both, so they never disagree.
+//
+//   harness-docs-only <base> <head>   exit 0 docs-only, 1 not (prints the first non-docs path), 2 error
+//   harness-docs-only --self-check
+//
+// Docs paths: config `docsPaths` (default specs/**, docs/**, root *.md) plus the context log; a docs
+// path must also be a plain non-executable file with a document/image extension (DOC_EXT)
+// (`contextSource`). Never docs, whatever docsPaths says: anything on the risk-path list or in NEVER
+// below (policy, hooks, CI, plugin code, agent instruction files). A rename counts
+// both paths. Any error (unknown sha, harness off or invalid, risk list unreadable) exits 2: callers
+// treat that as "not docs-only" (fail closed).
+import { execFileSync, spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { load, projectRoot } from './harness-config';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+// Never docs: harness policy, git hooks, vendored gate tools, CI, plugin code, and the instruction files
+// agents follow (security review: `**/*.md` alone would count CLAUDE.md as docs). Matched case-
+// insensitively, since macOS treats `.Claude/` as `.claude/`.
+const NEVER = [
+  '**/.claude/**', '**/.githooks/**', '**/.github/**', 'scripts/harness/**', 'plugins/**',
+  '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/SKILL.md', '**/*.local.md', '**/copilot-instructions.md',
+];
+// Independent review (#23): a docs path must also be a plain document or image by extension, so code,
+// tests, package.json, .gitattributes or MDX under docs/ never count. Not configurable on purpose.
+const DOC_EXT = /\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|webp)$/i;
+// Only regular, non-executable files (or adds/deletes of them): no symlinks, submodules or mode changes.
+const PLAIN_MODES = new Set(['100644', '000000']);
+export const DEFAULT_DOCS = ['specs/**', 'docs/**', '*.md'];
+
+// Glob to RegExp: `**/` any number of directories (including none), `**` anything, `*` and `?` within
+// one path segment. Everything else literal.
+export function globRe(glob, flags = '') {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') {
+      if (glob[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i += 1; }
+    } else if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`, flags);
+}
+
+// Pure decision for one path (the risk-list check is separate: it needs the project's list).
+export function isDocsPath(path, docsGlobs, contextSource, imported = new Set()) {
+  if (NEVER.some((g) => globRe(g, 'i').test(path))) return false;
+  // Any dot-directory (.cursor/, .vscode/, .claude/ at any depth) holds tool config, never docs.
+  if (path.split('/').slice(0, -1).some((seg) => seg.startsWith('.'))) return false;
+  // A file an instruction file pulls in with @path is an instruction, whatever its folder.
+  if (imported.has(path.toLowerCase())) return false;
+  if (contextSource && path === contextSource.replace(/^\.\//, '')) return true;
+  return DOC_EXT.test(path) && docsGlobs.some((g) => globRe(g).test(path));
+}
+
+// Paths that root instruction files import with `@path` (Claude Code's memory imports).
+export function importsOf(text) {
+  const out = new Set();
+  for (const m of text.matchAll(/(?:^|\s)@([\w./-]+)/g)) out.add(m[1].replace(/^\.\//, '').toLowerCase());
+  return out;
+}
+
+// `git diff --raw -z` output: ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file.
+export function parseRaw(z) {
+  const parts = z.split('\0').filter((p, i, a) => p !== '' || i < a.length - 1);
+  const out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [oldMode, newMode] = parts[i].replace(/^:/, '').split(' ');
+    out.push({ path: parts[i + 1], oldMode, newMode });
+  }
+  return out;
+}
+
+function selfCheck() {
+  const ok = (c, m) => { if (!c) throw new Error(`self-check: ${m}`); };
+  const D = DEFAULT_DOCS;
+  ok(isDocsPath('specs/a/b.md', D) && isDocsPath('README.md', D) && !isDocsPath('x/y/Z.md', D), 'docs paths');
+  ok(isDocsPath('docs/a.txt', D) && !isDocsPath('src/a.ts', D) && !isDocsPath('docsx/a.txt', D), 'prefixes');
+  ok(!isDocsPath('.claude/rules/qa.md', D) && !isDocsPath('.githooks/pre-push', D), 'policy and hooks never docs');
+  ok(!isDocsPath('scripts/harness/README.md', D), 'vendored tools never docs');
+  ok(!isDocsPath('CLAUDE.md', D) && !isDocsPath('a/AGENTS.md', D) && !isDocsPath('s/x/SKILL.md', D), 'instruction files never docs');
+  ok(!isDocsPath('.Claude/rules/x.md', D) && !isDocsPath('claude.MD', D) && !isDocsPath('plugins/a.md', D), 'case-insensitive; plugin code');
+  ok(!isDocsPath('packages/a/.claude/x.md', D) && !isDocsPath('web/.github/x.md', D), 'nested policy folders');
+  ok(isDocsPath('.context.md', D, '.context.md') && isDocsPath('LOG.txt', D, 'LOG.txt'), 'context log');
+  ok(globRe('a/*.md').test('a/b.md') && !globRe('a/*.md').test('a/b/c.md'), '* stays in one segment');
+  ok(!isDocsPath('docs/lib.js', D) && !isDocsPath('docs/package.json', D) && !isDocsPath('specs/x.mdx', D), 'docs extensions only');
+  ok(!isDocsPath('src/prompts/a.md', D) && !isDocsPath('lib/README.md', D) && isDocsPath('README.md', D), 'only root .md by default');
+  ok(!isDocsPath('docs/rules.md', D, '', importsOf('see @docs/rules.md')), '@-imported files are instructions');
+  ok(!isDocsPath('docs/.vitepress/config.md', D) && !isDocsPath('.cursor/r.md', D), 'dot-directories never docs');
+  const raw = parseRaw(':100644 120000 a b T\0docs/l.md\0:000000 100644 0 c A\0docs/\u00e9.md\0');
+  ok(raw.length === 2 && raw[0].newMode === '120000' && raw[1].path === 'docs/\u00e9.md', 'raw -z parsing');
+  console.log('harness-docs-only self-check ok');
+}
+
+function main([base, head]) {
+  if (!base || !head) {
+    console.error('usage: harness-docs-only <base> <head> | --self-check');
+    process.exit(2);
+  }
+  const root = projectRoot();
+  const cfg = load(root);
+  if (cfg.state !== 'ok') {
+    console.error(cfg.state === 'off' ? 'harness off: no .claude/harness.json' : `harness-config: ${cfg.error}`);
+    process.exit(2);
+  }
+  const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  let entries;
+  const imported = new Set();
+  try {
+    git('rev-parse', '--verify', '-q', `${base}^{commit}`);
+    git('rev-parse', '--verify', '-q', `${head}^{commit}`);
+    entries = parseRaw(git('diff', '--raw', '-z', '--no-renames', base, head));
+    for (const rev of [base, head])
+      for (const f of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
+        try {
+          for (const p of importsOf(git('show', `${rev}:${f}`))) imported.add(p);
+        } catch {} // file absent at that commit
+      }
+  } catch {
+    console.error(`harness-docs-only: cannot diff ${base}..${head}`);
+    process.exit(2);
+  }
+  if (!entries.length) process.exit(0);
+  const odd = entries.find((e) => !PLAIN_MODES.has(e.oldMode) || !PLAIN_MODES.has(e.newMode));
+  if (odd) {
+    console.log(`not docs-only: ${odd.path} (mode ${odd.oldMode} -> ${odd.newMode}: not a plain file)`);
+    process.exit(1);
+  }
+  const files = entries.map((e) => e.path);
+  const docs = Array.isArray(cfg.config.docsPaths) ? cfg.config.docsPaths : DEFAULT_DOCS;
+  const notDocs = files.find((f) => !isDocsPath(f, docs, cfg.config.contextSource, imported));
+  if (notDocs) {
+    console.log(`not docs-only: ${notDocs}`);
+    process.exit(1);
+  }
+  const risk = spawnSync(join(HERE, 'harness-is-risk-path'), files, {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+  });
+  if (risk.status === 0) {
+    console.log(`not docs-only: ${risk.stdout.split('\n')[0]} is on the risk-path list`);
+    process.exit(1);
+  }
+  if (risk.status !== 1) {
+    console.error(`harness-docs-only: risk-path check failed: ${risk.stderr.trim()}`);
+    process.exit(2);
+  }
+  process.exit(0);
+}
+
+if (process.argv[2] === '--self-check') selfCheck();
+else main(process.argv.slice(2));

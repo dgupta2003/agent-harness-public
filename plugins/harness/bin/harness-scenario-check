@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+// Every scenario of a change proposal (specs/changes/<date>-<slug>/proposal.md) that is due must be
+// named, as `[<slug>-S<n>]`, in a test title under src/. Run by the project's pre-push hook, from the
+// project root (git top level of the cwd).
+//
+//   harness-scenario-check              # check specs/changes, exit 1 on a miss; 2 if the harness is off
+//   harness-scenario-check --self-check # pure asserts, no files
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { load, projectRoot } from './harness-config';
+
+const STATUS = /^[ \t]*\**Status:\**[ \t]*(proposed|approved|building|archived)\b([^\n]*)/im;
+// Shared case modules (`__tests__/*Cases.ts`) hold `it(...)` blocks that both a unit and an emulator
+// test file import, so their titles count too (#1059: erasureCases.ts).
+const TEST_PATH = /^src\/(.*\/)?__tests__\/(.*\/)?[^/]*(\.test|Cases)\.tsx?$/;
+// Playwright's `fixme` is a skip (upstream #1213).
+const SKIPPED = /\.(todo|skip|skipIf|fixme)\b|\.skip\.each|\bxit\(/;
+// Extra test locations come from harness.json `scenarioTests`: [{ "root": "e2e", "pattern": "<regex>" }]
+// (e.g. Playwright visual files). Such a suite may run outside pre-push/CI; the project's rules say how
+// its evidence is shown.
+const ID_IN_TITLE = /\[([a-z0-9][a-z0-9-]*-S\d+[a-z]?)\]/g;
+const ID_SUFFIX = /-S\d+[a-z]?$/;
+// Fenced code and HTML comments may quote a Status line or a table; neither is the real one.
+const NOISE = /```[\s\S]*?```|~~~[\s\S]*?~~~|<!--[\s\S]*?-->/g;
+
+const cells = (line) =>
+  line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim());
+
+export function parseProposal(raw, slug) {
+  const text = raw.replace(NOISE, '');
+  const errors = [];
+  const m = STATUS.exec(text);
+  const status = m ? m[1].toLowerCase() : null;
+  const delivered = m ? (m[2].match(/#\d+/g) ?? []).length : 0;
+  const scenarios = [];
+  let header = null;
+  for (const line of text.split('\n')) {
+    if (!line.trim().startsWith('|')) {
+      // The table ends at a heading or prose line; blank lines (and stripped HTML comments) do not end it.
+      if (header && line.trim()) break;
+      continue;
+    }
+    const row = cells(line);
+    if (!header) {
+      const names = row.map((c) => c.toLowerCase());
+      if (names.includes('check') && names.includes('pr')) header = names;
+      continue;
+    }
+    if (row.map((c) => c.toLowerCase()).join() === header.join()) continue; // a repeated header row
+    if (row.every((c) => /^:?-+:?$/.test(c))) continue;
+    const id = row[0].replace(/`/g, '');
+    if (!id) continue;
+    if (!ID_SUFFIX.test(id)) {
+      errors.push(`${id}: scenario ID must end in -S<n> (e.g. ${slug}-S1)`);
+      continue;
+    }
+    if (row.length !== header.length) {
+      errors.push(`${id}: ${row.length} cells, header has ${header.length}`);
+      continue;
+    }
+    if (id.replace(ID_SUFFIX, '') !== slug) errors.push(`${id}: ID prefix is not "${slug}"`);
+    const prCell = row[header.indexOf('pr')];
+    const pr = /^\d+$/.test(prCell) ? Number(prCell) : 0;
+    if (pr < 1) errors.push(`${id}: PR cell "${prCell}" is not a positive integer`);
+    const check = row[header.indexOf('check')].toLowerCase().startsWith('manual')
+      ? 'manual'
+      : 'test';
+    scenarios.push({ id, check, pr });
+  }
+  if ((status === 'building' || status === 'archived') && (!header || !scenarios.length)) {
+    errors.push(
+      `status ${status} needs a scenario table with Check and PR columns and >=1 scenario`
+    );
+  }
+  if (status === 'archived' && delivered === 0) {
+    errors.push('status archived needs the merged PR: archived (#<PR>)');
+  }
+  if ((status === 'proposed' || status === 'approved') && delivered > 0) {
+    errors.push(`status ${status} names a PR; set it to building once a PR exists`);
+  }
+  return { status, delivered, scenarios, errors };
+}
+
+export const isTestPath = (path, extra = []) => TEST_PATH.test(path) || extra.some((re) => re.test(path));
+
+export function testIds(files, extra = []) {
+  const ids = new Set();
+  for (const { path, text } of files) {
+    if (!isTestPath(path, extra)) continue;
+    // Line-based on purpose: a whole-file /* */ strip would eat globs like 'src/**/*.ts'.
+    let skipNext = false; // `it.skip(` ended its line, so the title is on the next code line
+    let skipBlock = null; // indent of a `describe.skip(` whose block is still open
+    for (const line of text.split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      const indent = line.length - line.trimStart().length;
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      if (skipBlock !== null) {
+        if (indent <= skipBlock && t.startsWith('}')) skipBlock = null;
+        continue;
+      }
+      if (/^(\/\/|\/\*|\*)/.test(t)) continue;
+      if (/\bdescribe\.(skip|todo|fixme)\b/.test(line)) {
+        if (/describe\.(skip|fixme)/.test(line) && !/\}\)\s*;?\s*$/.test(t)) skipBlock = indent;
+        continue;
+      }
+      if (SKIPPED.test(line)) {
+        skipNext = /\(\s*$/.test(line);
+        continue;
+      }
+      for (const [, id] of line.matchAll(ID_IN_TITLE)) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+export function missingScenarios(proposals, ids) {
+  const out = [];
+  for (const { slug, text } of proposals) {
+    const { status, delivered, scenarios, errors } = parseProposal(text, slug);
+    out.push(...errors.map((e) => `${slug}: ${e}`));
+    if (!status) {
+      out.push(`${slug}: no valid Status line`);
+      continue;
+    }
+    for (const s of scenarios) {
+      const due = status === 'archived' || (status === 'building' && s.pr <= delivered);
+      if (due && s.check === 'test' && !ids.has(s.id)) out.push(`${slug}: ${s.id} has no test`);
+    }
+  }
+  return out;
+}
+
+function selfCheck() {
+  const doc = (status, rows, head = '| ID | WHEN | Check | PR |') =>
+    `# x\n\n${status}\n\n${head}\n|---|---|---|---|\n${rows.join('\n')}\n`;
+  const rows = ['| x-S1 | a | test | 1 |', '| x-S2 | b | test | 2 |'];
+  const run = (text, ids) => missingScenarios([{ slug: 'x', text }], new Set(ids));
+  assert.match(
+    parseProposal(doc('Status: approved (#11)', rows), 'x').errors.join(),
+    /set it to building/
+  );
+  assert.deepEqual(parseProposal(doc('Status: approved', rows), 'x').errors, []);
+  const building = doc('Status: building (#11)', rows);
+  assert.deepEqual(run(building, ['x-S1']), []);
+  assert.deepEqual(run(building, []), ['x: x-S1 has no test']);
+  assert.deepEqual(run(doc('Status: archived (#11)', rows), ['x-S1']), ['x: x-S2 has no test']);
+  assert.deepEqual(run(doc('Status: archived (#11)', ['| x-S1 | a | manual: look | 1 |']), []), []);
+  assert.deepEqual(run(doc('', rows), []), ['x: no valid Status line']);
+  assert.deepEqual(run(doc('Status: wip', rows), []), ['x: no valid Status line']);
+  assert.equal(parseProposal(doc('**Status:** building (#11)', rows), 'x').status, 'building');
+  assert.equal(parseProposal(doc('**Status:** building (#11, #12)', rows), 'x').delivered, 2);
+  assert.deepEqual(run(doc('Status: proposed', rows), []), []);
+  assert.deepEqual(run(doc('Status: approved', rows), []), []);
+  const f = (path, text) => testIds([{ path, text }]);
+  const p = 'src/a/__tests__/b.test.ts';
+  for (const l of ['it.todo(', 'it.skip(', 'it.skip.each(', 'it.skipIf(', 'xit(']) {
+    assert.equal(f(p, `${l}'[x-S1] y'`).size, 0, l);
+  }
+  assert.ok(f(p, `it('[x-S1] calls process.exit(1)'`).has('x-S1'));
+  assert.equal(f('scripts/foo.test.ts', `it('[x-S1] a'`).size, 0);
+  assert.ok(f('src/a/__tests__/b.integration.test.ts', `it('[x-S1] a'`).has('x-S1'));
+  assert.ok(f('src/a/__tests__/b.test.tsx', `it('[x-S1] a'`).has('x-S1'));
+  assert.ok(f(p, 'it.each(rows)(`[x-S1] %s`)').has('x-S1'));
+  const wide = doc(
+    'Status: building (#11)',
+    ['| x-S1 | extra | a | test | 1 |'],
+    '| ID | Extra | WHEN | Check | PR |'
+  );
+  assert.deepEqual(parseProposal(wide, 'x').errors, []);
+  assert.equal(parseProposal(wide, 'x').scenarios[0].pr, 1);
+  const pipe = parseProposal(doc('Status: building (#11)', ['| x-S1 | a \\| b | test | 1 |']), 'x');
+  assert.deepEqual(pipe.errors, []);
+  assert.equal(pipe.scenarios[0].pr, 1);
+  assert.ok(
+    parseProposal(doc('Status: building', ['| x-S1 | a | test | 1 | z |']), 'x').errors.length
+  );
+  assert.ok(
+    parseProposal(doc('Status: building', ['| x-S1 | a | test | two |']), 'x').errors.length
+  );
+  assert.ok(parseProposal(doc('Status: building', ['| y-S1 | a | test | 1 |']), 'x').errors.length);
+  assert.ok(parseProposal(doc('Status: building', []), 'x').errors.length);
+  // #1044: ID rules
+  assert.match(
+    parseProposal(doc('Status: building (#1)', ['| x-1 | a | test | 1 |']), 'x').errors.join(),
+    /must end in -S<n>/
+  );
+  assert.deepEqual(
+    parseProposal(doc('Status: building (#1)', ['| | a | test | 1 |', ...rows]), 'x').errors,
+    []
+  );
+  assert.deepEqual(
+    parseProposal(doc('Status: building (#1)', ['| x-S2a | a | test | 1 |']), 'x').errors,
+    []
+  );
+  assert.ok(f(p, `it('[x-S2a] y'`).has('x-S2a'));
+  // a table after the scenario table is not scenario data
+  assert.deepEqual(
+    parseProposal(
+      `${doc('Status: building (#1)', rows)}\ntext\n\n| A | B |\n|---|---|\n| nope | 1 |\n`,
+      'x'
+    ).errors,
+    []
+  );
+  // Status in a fence or an HTML comment is not the Status
+  assert.equal(
+    parseProposal(`\`\`\`\nStatus: building (#1)\n\`\`\`\n${doc('Status: proposed', rows)}`, 'x')
+      .status,
+    'proposed'
+  );
+  assert.equal(
+    parseProposal(`<!-- Status: archived (#1) -->\n${doc('Status: proposed', rows)}`, 'x').status,
+    'proposed'
+  );
+  assert.ok(
+    parseProposal(doc('Status: archived', rows), 'x').errors.join().includes('archived (#<PR>)')
+  );
+  assert.deepEqual(parseProposal(doc('Status: archived (#12)', rows), 'x').errors, []);
+  // #1044 round 1: a stripped comment inside the table keeps it open; a 2nd table still validates
+  const gap = `${doc('Status: building (#1)', [rows[0], '<!-- c -->', rows[1]])}`;
+  assert.equal(parseProposal(gap, 'x').scenarios.length, 2);
+  assert.equal(
+    parseProposal(
+      `${doc('Status: building (#1)', rows)}\n\n${'| ID | WHEN | Check | PR |\n|---|---|---|---|\n| x-S3 | c | test | 2 |'}\n`,
+      'x'
+    ).scenarios.length,
+    3
+  );
+  assert.match(
+    parseProposal(
+      `${doc('Status: building (#1)', rows)}\n\n| y-1 | c | test | 2 |\n`,
+      'x'
+    ).errors.join(),
+    /must end in -S<n>/
+  );
+  for (const sep of ['|-|-|-|-|', '|--|--|--|--|', '|:-:|:--|--:|-|']) {
+    const d = `# x\n\nStatus: building (#1)\n\n| ID | WHEN | Check | PR |\n${sep}\n${rows[0]}\n`;
+    assert.deepEqual(parseProposal(d, 'x').errors, [], sep);
+  }
+  assert.equal(
+    f(p, "describe.skip('a', () => {\n  it('[x-S1] a', () => {})\n}, 10_000);\nit('[x-S2] b'").has(
+      'x-S1'
+    ),
+    false
+  );
+  assert.ok(
+    f(p, "describe.skip('a', () => {\n  it('[x-S1] a', () => {})\n}, 10_000);\nit('[x-S2] b'").has(
+      'x-S2'
+    )
+  );
+  // comments and skipped blocks do not count
+  for (const l of ["// it('[x-S1] a'", "/* it('[x-S1] a' */", ' * [x-S1] a', '  // [x-S1]']) {
+    assert.equal(f(p, l).size, 0, l);
+  }
+  assert.equal(f(p, "it.skip(\n  '[x-S1] a',\n").size, 0);
+  assert.ok(f(p, "it.skip('a')\nit('[x-S1] a'").has('x-S1'));
+  assert.equal(f(p, "describe.skip('a', () => {\n  it('[x-S1] a', () => {})\n})").size, 0);
+  assert.ok(f(p, "describe.skip('a', () => {\n  it('b', () => {})\n})\nit('[x-S1] a'").has('x-S1'));
+  assert.equal(f(p, "describe.todo('[x-S1] a')").size, 0);
+  // scenarioTests extra pattern (upstream #1213 D1): counted only when configured; fixme is a skip.
+  const vis = [/^e2e\/visual\/[^/]*\.visual\.ts$/];
+  const g = (path, text) => testIds([{ path, text }], vis);
+  assert.ok(g('e2e/visual/a.visual.ts', "test('[x-S1] a'").has('x-S1'));
+  assert.equal(f('e2e/visual/a.visual.ts', "test('[x-S1] a'").size, 0);
+  assert.equal(g('e2e/visual/guard.ts', "test('[x-S1] a'").size, 0);
+  assert.equal(g('e2e/visual/__screenshots__/375/a.visual.ts', "test('[x-S1] a'").size, 0);
+  assert.equal(g('e2e/visual/a.visual.ts', "test.fixme('[x-S1] a'").size, 0);
+  assert.equal(g('e2e/visual/a.visual.ts', "test.describe.fixme('a', () => {\n  test('[x-S1] a', () => {})\n})").size, 0);
+  assert.ok(f(p, "const g = 'src/**/*.ts'\nit('[x-S1] a'").has('x-S1'));
+  assert.ok(parseProposal('Status: archived\n', 'x').errors.length);
+  console.info('harness-scenario-check self-check OK');
+}
+
+function walk(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => `${d.parentPath ?? d.path}/${d.name}`)
+    .filter((p) => !/(^|\/)(node_modules|\.next)\//.test(p));
+}
+
+function main() {
+  const root = projectRoot({});
+  const cfg = load(root);
+  if (cfg.state === 'off') {
+    console.error('harness off: no .claude/harness.json');
+    process.exit(2);
+  }
+  if (cfg.state === 'invalid') {
+    console.error(`harness-config: ${cfg.error}`);
+    process.exit(2);
+  }
+  process.chdir(root);
+  if (!existsSync('specs/changes')) return;
+  const proposals = [];
+  const msgs = [];
+  for (const d of readdirSync('specs/changes', { withFileTypes: true })) {
+    if (!d.isDirectory() || !/^\d{4}-\d{2}-\d{2}-/.test(d.name)) continue;
+    const file = `specs/changes/${d.name}/proposal.md`;
+    if (!existsSync(file)) msgs.push(`specs/changes/${d.name}: no proposal.md`);
+    else proposals.push({ slug: d.name.slice(11), text: readFileSync(file, 'utf8') });
+  }
+  const extra = (cfg.config.scenarioTests || []).map((t) => ({ root: t.root, re: new RegExp(t.pattern) }));
+  const roots = ['src', ...extra.map((t) => t.root)].filter((r, i, a) => a.indexOf(r) === i && existsSync(r));
+  // Filter before reading: extra roots may hold binaries (e.g. screenshot PNGs) that must never be read.
+  const res = extra.map((t) => t.re);
+  const files = roots
+    .flatMap((r) => walk(r))
+    .filter((path) => isTestPath(path, res))
+    .map((path) => ({ path, text: readFileSync(path, 'utf8') }));
+  msgs.push(...missingScenarios(proposals, testIds(files, res)));
+  if (msgs.length) {
+    console.error(`scenario check failed:\n  ${msgs.join('\n  ')}`);
+    process.exit(1);
+  }
+  console.info('harness-scenario-check OK');
+}
+
+if (process.argv.includes('--self-check')) selfCheck();
+else main();

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Usage: harness-is-risk-path <path>...   (absolute or repo-relative)
+#        harness-is-risk-path --self-check
+# Prints each path that matches the project's risk-path list (config `riskPaths`); exit 0 if any
+# matched, 1 if none, 2 if the list is missing/unreadable or the harness config is off/invalid
+# (fail closed: callers treat 2 as risk).
+set -uo pipefail
+# Include globs match case-insensitively (macOS treats SRC/Pay/x as src/pay/x, so a case variant still
+# counts as risk); `!` exclusions stay exact-case, so a case variant of an excluded file is NOT exempt.
+# Both directions err toward "risk" (fail closed).
+here="$(cd "$(dirname "$0")" && pwd)"
+
+match() { # $1 = list file, rest = paths; uses $root
+  local list="$1" line p rel skip g hit=1
+  shift
+  incl=(); excl=()
+  while IFS= read -r line; do
+    line="${line%%#*}"; line="${line//[[:space:]]/}"
+    [ -z "$line" ] && continue
+    if [ "${line:0:1}" = "!" ]; then excl+=("${line:1}"); else incl+=("$line"); fi
+  done < "$list"
+
+  for p in "$@"; do
+    rel="${p#"$root"/}"
+    skip=0
+    shopt -u nocasematch
+    for g in "${excl[@]+"${excl[@]}"}"; do [[ "$rel" == $g ]] && { skip=1; break; }; done
+    shopt -s nocasematch
+    [ "$skip" = 1 ] && continue
+    for g in "${incl[@]+"${incl[@]}"}"; do
+      if [[ "$rel" == $g ]]; then echo "$rel"; hit=0; break; fi
+    done
+  done
+  return $hit
+}
+
+if [ "${1:-}" = "--self-check" ]; then
+  root=/r
+  t=$(mktemp) || exit 1
+  printf '%s\n' '# c' 'src/pay/*' '!src/pay/ok.ts' '# @strict-paths' 'cfg.json' > "$t"
+  fail() { rm -f "$t"; echo "self-check: $1" >&2; exit 1; }
+  [ "$(match "$t" /r/src/pay/a/b.ts)" = "src/pay/a/b.ts" ] || fail "* spans /, absolute path made relative"
+  match "$t" src/pay/ok.ts >/dev/null && fail "! excludes"
+  match "$t" cfg.json >/dev/null || fail "strict block entries still match"
+  match "$t" README.md >/dev/null && fail "no match exits 1"
+  rm -f "$t"
+  echo "harness-is-risk-path self-check ok"
+  exit 0
+fi
+
+root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+cfg=$("$here/harness-config" sh riskPaths 2>&1) || {
+  echo "harness-is-risk-path: harness config off or invalid — failing closed. ${cfg}" >&2
+  exit 2
+}
+eval "$cfg"
+list="$root/$HC_riskPaths"
+[ -f "$list" ] && [ -r "$list" ] || { echo "harness-is-risk-path: $list missing" >&2; exit 2; }
+match "$list" "$@"

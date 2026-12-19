@@ -1,0 +1,2 @@
+# HC_* vars are assigned by eval "$(harness-config sh …)", invisible to shellcheck.
+disable=SC2154

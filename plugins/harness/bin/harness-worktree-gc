@@ -1,0 +1,509 @@
+#!/usr/bin/env node
+// Reclaim disk from agent worktrees under .claude/worktrees/ (2026-10-13 ENOSPC incident: four parallel
+// developer-agent worktrees, each with its own `npm ci` + `next build`, filled the disk to ~117 MB free and
+// every build and shell call failed).
+//
+// A worktree is removed only when ALL hold:
+//   - it lives under <repo>/.claude/worktrees/ and is not the current session's directory
+//   - it is not locked, and is older than MIN_AGE_HOURS (a fresh agent worktree is never touched);
+//     with --after-merge, a worktree whose PR is MERGED at HEAD goes at once (nothing left to lose)
+//   - `git status --porcelain --ignored` shows nothing but build/dependency output (node_modules, .next, …,
+//     and the generated contextDir fragments, rebuilt from contextSource, #1116), so no uncommitted,
+//     untracked or local-only ignored file (.env.local, current_datafiles/) is lost
+//   - branch: its PR is MERGED/CLOSED and the PR's head commit IS the worktree's HEAD (no extra local work)
+//     detached: HEAD is already in origin/<trunk> or origin/<prod>
+//
+// --after-merge (opt-in, run after a PR merges; SessionStart's --apply never passes it) also prunes each
+// removed worktree's branch, locally and on origin, only when shouldDeleteBranch
+// passes (not prod/trunk, no open PR as head or base, remote ref == a merged PR head == local head).
+// If origin's ref is already gone, only the local branch goes, and only when its head is a merged PR head.
+// A branch whose worktree went some other way is never pruned (accepted gap).
+// Also --after-merge-only: a 45 s wall-clock budget (worktrees past it are kept, not examined) and a 20 s
+// timeout on each gh / ls-remote call (a timeout is a failed lookup, so it keeps). Without the flag the
+// loop has neither, exactly as before.
+//
+// trunk, prod, repo and contextDir come from .claude/harness.json (read from the main checkout). No
+// harness.json: prints "harness off" to stderr and exits 0 (maintenance, not a gate).
+//
+//   harness-worktree-gc                  # dry run: what would go, and free disk
+//   harness-worktree-gc --apply          # remove them (git worktree remove --force + prune)
+//   harness-worktree-gc --apply --after-merge   # + merged fast path and branch prune
+//   harness-worktree-gc --check-free=6   # exit 2 if free disk < 6 GB (pre-fan-out gate)
+//   harness-worktree-gc --self-check
+import { execFileSync } from 'node:child_process';
+import { statSync, statfsSync } from 'node:fs';
+import path from 'node:path';
+import { load } from './harness-config';
+
+const MIN_AGE_HOURS = 6;
+// --after-merge only (SessionStart's plain --apply is unchanged): stop examining worktrees after this so
+// the final prune and free-disk line still print, and cap each network call.
+const BUDGET_MS = 45_000;
+const CALL_TIMEOUT = { timeout: 20_000 };
+// A symlinked node_modules lists without the trailing slash; *-debug.log is emulator/npm output (#604).
+// contextDir (generated fragments) is project config, so the pattern is built from it.
+// Test-runner output (test-results/, playwright-report/, blob-report/) is regenerable too (#10: a lane
+// that ran Playwright was otherwise kept forever). `gc.regenerable` adds project directories.
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const regenerable = (contextDir, extra = []) => {
+  const dirs = ['\\.next', 'coverage', '\\.turbo', 'test-results', 'playwright-report', 'blob-report']
+    .concat([contextDir, ...extra].map((d) => esc(String(d).replace(/\/+$/, ''))))
+    .join('|');
+  return new RegExp(
+    `^!! (node_modules\\/?|(${dirs})\\/)$|^!! (next-env\\.d\\.ts|tsconfig\\.tsbuildinfo|\\.eslintcache|[\\w.-]+-debug\\.log)$`
+  );
+};
+
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n) => args.find((a) => a.startsWith(`${n}=`))?.slice(n.length + 1);
+
+/** Pure decision, so --self-check can pin it. Returns a keep-reason, or null to remove. */
+export function shouldRemove(wt, root, cwds = [], afterMerge = false, bases = 'origin/<trunk> or origin/<prod>') {
+  const p = wt.path + path.sep;
+  if (!p.startsWith(path.join(root, '.claude', 'worktrees') + path.sep))
+    return 'outside .claude/worktrees';
+  if (cwds.some((c) => (c + path.sep).startsWith(p))) return 'current session directory';
+  if (wt.locked) return 'locked (agent in use)';
+  if (wt.dirty) return wt.dirty;
+  // Merged fast path (F3, --after-merge only): a clean worktree sitting exactly at its merged PR's head
+  // has nothing left to lose, so it goes at once. CLOSED and detached keep the age gate.
+  const mergedAtHead =
+    afterMerge && !wt.detached && wt.prState === 'MERGED' && wt.prHead === wt.head;
+  if (!mergedAtHead && !(wt.ageHours >= MIN_AGE_HOURS)) return `younger than ${MIN_AGE_HOURS} h`;
+  if (wt.detached) return wt.inBase ? null : `detached HEAD not in ${bases}`;
+  if (!['MERGED', 'CLOSED'].includes(wt.prState)) return `PR ${wt.prState ?? 'not found'}`;
+  if (wt.prHead !== wt.head) return 'local commits beyond the PR head';
+  return null;
+}
+
+/** Wall-clock budget, --after-merge only: without the flag it never trips (plain loop as before). */
+export const budgetExceeded = (afterMerge, elapsedMs) =>
+  Boolean(afterMerge) && elapsedMs > BUDGET_MS;
+
+/** Branch prune (F4) only runs with --after-merge, for a removed worktree that has a branch. */
+export const prunesBranch = (wt, afterMerge) => Boolean(afterMerge && wt.branch);
+
+/**
+ * Pure decision for pruning a branch (F4). Returns 'local+remote', 'local' (the remote ref is already
+ * gone), or 'keep: <why>'.
+ * Invariant: only ever called for a branch whose worktree this run just removed, so a branch with no
+ * worktree (e.g. a parked branch) is never touched. Any lookup that failed is undefined
+ * and keeps the branch. `keepBranches` is [prod, trunk]: the trunk is the head of trunk->prod PRs.
+ */
+export function shouldDeleteBranch({ branch, head, remoteSha, headPrs, basePrs, keepBranches }) {
+  const keep = (why) => `keep: ${why}`;
+  if (!branch) return keep('detached');
+  if (keepBranches.includes(branch)) return keep(`${branch} is never deleted`);
+  // The name goes unencoded into the gh api DELETE path: anything outside [\w./-] (#, %, ?) could
+  // retarget it, as could '..' or a leading '-' or '/'.
+  if (!/^[\w./-]+$/.test(branch) || branch.includes('..') || /^[-/]/.test(branch))
+    return keep('unsafe branch name');
+  if (!Array.isArray(headPrs)) return keep('head PR lookup failed');
+  if (headPrs.some((p) => p.state === 'OPEN')) return keep('an open PR has it as head');
+  // Deleting the ref via the API closes every PR based on it.
+  if (!Array.isArray(basePrs)) return keep('base PR lookup failed');
+  if (basePrs.length) return keep('an open PR is stacked on it');
+  if (remoteSha === undefined) return keep('ls-remote failed');
+  const mergedAt = (sha) => headPrs.some((p) => p.state === 'MERGED' && p.headRefOid === sha);
+  if (remoteSha === '')
+    return mergedAt(head) ? 'local' : keep('no remote ref and local head is not a merged PR head');
+  if (head !== remoteSha) return keep('local head differs from the remote ref');
+  if (!mergedAt(remoteSha)) return keep('remote ref is not a merged PR head');
+  return 'local+remote';
+}
+
+/** Non-regenerable lines from `git status --porcelain --ignored`, as a keep-reason (or null). */
+export function dirtyReason(statusText, re) {
+  const bad = statusText.split('\n').filter((l) => l && !re.test(l));
+  if (!bad.length) return null;
+  return `${bad[0].startsWith('!!') ? 'ignored' : 'uncommitted'} file(s), e.g. ${bad[0].slice(3)}`;
+}
+
+/** Parse `git worktree list --porcelain`. */
+export function parsePorcelain(text) {
+  return text
+    .trim()
+    .split('\n\n')
+    .filter(Boolean)
+    .map((block) => {
+      const wt = { path: '', head: '', branch: null, detached: false, locked: false };
+      for (const line of block.split('\n')) {
+        if (line.startsWith('worktree ')) wt.path = line.slice(9);
+        else if (line.startsWith('HEAD ')) wt.head = line.slice(5);
+        else if (line.startsWith('branch ')) wt.branch = line.slice(7).replace('refs/heads/', '');
+        else if (line === 'detached') wt.detached = true;
+        else if (line.startsWith('locked')) wt.locked = true;
+      }
+      return wt;
+    });
+}
+
+function freeGb(p) {
+  const s = statfsSync(p);
+  return (s.bavail * s.bsize) / 1024 ** 3;
+}
+
+if (flag('--self-check')) {
+  const root = '/r';
+  const base = {
+    path: '/r/.claude/worktrees/a',
+    head: 'h1',
+    locked: false,
+    ageHours: 24,
+    dirty: null,
+    detached: false,
+    prState: 'MERGED',
+    prHead: 'h1',
+  };
+  const RE = regenerable('.claude/context');
+  const ok = (cond, msg) => {
+    if (!cond) throw new Error(`self-check failed: ${msg}`);
+  };
+  ok(shouldRemove(base, root) === null, 'merged + clean + PR head == HEAD is removed');
+  ok(shouldRemove({ ...base, path: '/r' }, root), 'main checkout kept');
+  ok(shouldRemove({ ...base, path: '/r/.claude/worktreesX/a' }, root), 'prefix lookalike kept');
+  ok(shouldRemove(base, root, ['/r/.claude/worktrees/a/src']), 'session cwd inside it kept');
+  ok(shouldRemove({ ...base, locked: true }, root), 'locked kept');
+  ok(shouldRemove({ ...base, ageHours: 1, prState: 'CLOSED' }, root), 'fresh closed kept');
+  ok(shouldRemove({ ...base, ageHours: undefined, prState: 'CLOSED' }, root), 'unknown age kept');
+  ok(shouldRemove({ ...base, dirty: 'x' }, root), 'dirty kept');
+  ok(shouldRemove({ ...base, prState: 'OPEN' }, root), 'open PR kept');
+  ok(shouldRemove({ ...base, prState: undefined }, root), 'no PR kept');
+  ok(
+    shouldRemove({ ...base, prHead: 'h0' }, root),
+    'extra local commits / reused branch name kept'
+  );
+  ok(shouldRemove({ ...base, detached: true, inBase: false }, root), 'detached off-base kept');
+  ok(
+    shouldRemove({ ...base, detached: true, inBase: false }, root, [], false, 'origin/t or origin/p') ===
+      'detached HEAD not in origin/t or origin/p',
+    'detached keep-reason names the configured bases'
+  );
+  ok(
+    shouldRemove({ ...base, detached: true, inBase: true }, root) === null,
+    'old detached in base removed'
+  );
+  // F3: with --after-merge the merged fast path skips the age gate; CLOSED and detached keep it.
+  const am = (wt) => shouldRemove(wt, root, [], true);
+  ok(shouldRemove({ ...base, ageHours: 1 }, root), 'no flag: fresh merged at PR head kept');
+  ok(am({ ...base, ageHours: 1 }) === null, '--after-merge: fresh merged at PR head removed');
+  ok(!budgetExceeded(false, 1e12), 'no flag: budget never trips');
+  ok(!budgetExceeded(true, 1000), '--after-merge: within budget');
+  ok(budgetExceeded(true, BUDGET_MS + 1), '--after-merge: over budget trips');
+  ok(!prunesBranch({ branch: 'feat/x' }, false), 'no flag: branch prune never reached');
+  ok(prunesBranch({ branch: 'feat/x' }, true), '--after-merge: branch prune reached');
+  ok(!prunesBranch({ branch: null }, true), '--after-merge: detached has no branch to prune');
+  ok(am({ ...base, ageHours: 1, prHead: 'h0' }), 'fresh merged + local commits kept');
+  ok(am({ ...base, ageHours: 1, dirty: 'x' }), 'fresh merged + dirty kept');
+  ok(am({ ...base, ageHours: 1, prState: 'OPEN' }), 'fresh open kept');
+  ok(
+    am({ ...base, ageHours: 1, detached: true, inBase: true }),
+    'fresh detached at the staging tip kept'
+  );
+  ok(shouldRemove({ ...base, prState: 'CLOSED' }, root) === null, 'old closed at PR head removed');
+  // F4: branch prune guards. One keep case per guard, then the delete case.
+  const br = {
+    branch: 'feat/x',
+    head: 'h1',
+    remoteSha: 'h1',
+    headPrs: [{ state: 'MERGED', headRefOid: 'h1' }],
+    basePrs: [],
+    keepBranches: ['main', 'staging'],
+  };
+  const keeps = (d) => d.startsWith('keep: ');
+  ok(
+    shouldDeleteBranch(br) === 'local+remote',
+    'merged branch at remote sha, nothing open: deleted'
+  );
+  ok(
+    shouldDeleteBranch({ ...br, remoteSha: '' }) === 'local',
+    'gone remote + merged head: local only'
+  );
+  ok(
+    keeps(
+      shouldDeleteBranch({ ...br, remoteSha: '', headPrs: [{ state: 'MERGED', headRefOid: 'h0' }] })
+    ),
+    'gone remote + no matching merged head: kept'
+  );
+  ok(keeps(shouldDeleteBranch({ ...br, remoteSha: undefined })), 'ls-remote failed: kept');
+  ok(keeps(shouldDeleteBranch({ ...br, branch: null })), 'detached: no branch to delete');
+  ok(keeps(shouldDeleteBranch({ ...br, branch: 'main' })), 'main kept');
+  ok(keeps(shouldDeleteBranch({ ...br, branch: 'staging' })), 'staging kept');
+  ok(keeps(shouldDeleteBranch({ ...br, headPrs: undefined })), 'head PR lookup failed: kept');
+  ok(
+    keeps(
+      shouldDeleteBranch({ ...br, headPrs: [...br.headPrs, { state: 'OPEN', headRefOid: 'h1' }] })
+    ),
+    'open PR with it as head kept'
+  );
+  ok(keeps(shouldDeleteBranch({ ...br, basePrs: undefined })), 'base PR lookup failed: kept');
+  ok(keeps(shouldDeleteBranch({ ...br, basePrs: [{ number: 9 }] })), 'open PR stacked on it kept');
+  ok(
+    keeps(shouldDeleteBranch({ ...br, remoteSha: 'h2' })),
+    'remote moved past the merged head kept'
+  );
+  ok(
+    keeps(shouldDeleteBranch({ ...br, headPrs: [{ state: 'CLOSED', headRefOid: 'h1' }] })),
+    'closed (unmerged) PR kept'
+  );
+  ok(keeps(shouldDeleteBranch({ ...br, head: 'h0' })), 'local head differs from the remote kept');
+  for (const b of ['feat/x#y', 'feat/%2e', '-x', 'a..b', '/x', 'feat/x?y'])
+    ok(keeps(shouldDeleteBranch({ ...br, branch: b })), `unsafe branch name ${b} kept`);
+  ok(
+    shouldDeleteBranch({ ...br, branch: 'feat/ok-1.2_x' }) === 'local+remote',
+    'safe branch name still deleted'
+  );
+  ok(
+    dirtyReason('!! node_modules/\n!! .next/\n!! next-env.d.ts\n', RE) === null,
+    'build output is not dirt'
+  );
+  const leftovers = '!! firestore-debug.log\n!! node_modules\n'; // emulator log + symlinked deps (#604)
+  ok(dirtyReason(leftovers, RE) === null, 'debug log + node_modules symlink are not dirt');
+  ok(
+    shouldRemove({ ...base, dirty: dirtyReason(leftovers, RE) }, root) === null,
+    'merged worktree with only those leftovers removed'
+  );
+  ok(dirtyReason(`${leftovers}?? new.ts\n`, RE), 'untracked beside the leftovers kept');
+  ok(dirtyReason('!! .env.local\n', RE), '.env.local kept');
+  ok(dirtyReason('!! current_datafiles/\n', RE), 'current_datafiles kept');
+  // #1116: generated context fragments (rebuilt from .context.md) are not dirt; only that exact dir.
+  ok(dirtyReason('!! .claude/context/\n', RE) === null, '[#1116] .claude/context/ is not dirt');
+  ok(dirtyReason('!! .claude/contextX/\n', RE), '[#1116] .claude/contextX/ kept');
+  ok(dirtyReason('!! .claude/other/\n', RE), '[#1116] .claude/other/ kept');
+  ok(
+    dirtyReason('!! .claude/context/\n?? new.ts\n', RE),
+    '[#1116] untracked beside .claude/context/ kept'
+  );
+  const docs = regenerable('docs/ctx/');
+  ok(dirtyReason('!! docs/ctx/\n', docs) === null, 'configured contextDir is not dirt');
+  ok(dirtyReason('!! test-results/\n', docs) === null && dirtyReason('!! playwright-report/\n', docs) === null, 'test output is not dirt (#10)');
+  ok(dirtyReason('!! out/\n', regenerable('c', ['out'])) === null && dirtyReason('!! output/\n', regenerable('c', ['out'])), 'gc.regenerable extras, no prefix match');
+  ok(dirtyReason('!! .claude/context/\n', docs), 'default contextDir is dirt when not configured');
+  ok(dirtyReason('!! a.b/\n', regenerable('a.b')) === null && dirtyReason('!! axb/\n', regenerable('a.b')),
+    'contextDir matched literally');
+  ok(dirtyReason(' M src/a.ts\n', RE), 'modified kept');
+  ok(dirtyReason('?? new.ts\n', RE), 'untracked kept');
+  const parsed = parsePorcelain(
+    'worktree /r\nHEAD a\nbranch refs/heads/staging\n\nworktree /r/.claude/worktrees/x\nHEAD b\ndetached\nlocked claude agent\n'
+  );
+  ok(
+    parsed.length === 2 && parsed[1].detached && parsed[1].locked && parsed[0].branch === 'staging',
+    'porcelain parse'
+  );
+  console.info('harness-worktree-gc self-check OK');
+  process.exit(0);
+}
+
+const run = (cmd, a, extra) =>
+  execFileSync(cmd, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], ...extra });
+const git = (...a) => run('git', a);
+const root = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  .trim()
+  .replace(/\/\.git$/, '');
+
+const min = opt('--check-free');
+if (min !== undefined) {
+  const need = Number(min);
+  if (!Number.isFinite(need)) {
+    console.error(`--check-free needs a number of GB, got "${min}"`);
+    process.exit(1);
+  }
+  const gb = freeGb(root);
+  console.info(`free disk: ${gb.toFixed(1)} GB (need ${need})`);
+  process.exit(gb < need ? 2 : 0);
+}
+
+const cfg = load(root);
+if (cfg.state === 'off') {
+  console.error('harness off: no .claude/harness.json');
+  process.exit(0);
+}
+if (cfg.state === 'invalid') {
+  console.error(`harness-config: ${cfg.error}`);
+  process.exit(2);
+}
+const { trunk, prod, repo, contextDir } = cfg.config;
+const BASES = [`origin/${trunk}`, `origin/${prod}`];
+const REGENERABLE = regenerable(contextDir, Array.isArray(cfg.config.gc?.regenerable) ? cfg.config.gc.regenerable : []);
+
+const apply = flag('--apply');
+const quiet = flag('--quiet');
+const afterMerge = flag('--after-merge');
+const cwds = [process.cwd(), process.env.CLAUDE_PROJECT_DIR]
+  .filter(Boolean)
+  .map((c) => path.resolve(c));
+const isAncestor = (head, ref) => {
+  try {
+    git('merge-base', '--is-ancestor', head, ref);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const tryJson = (a) => {
+  try {
+    return JSON.parse(run('gh', a, CALL_TIMEOUT));
+  } catch {
+    return undefined;
+  }
+};
+
+/** Delete a merged branch locally and on origin once its worktree is gone. Never throws. */
+function pruneBranch(branch, head, quiet) {
+  let remoteSha;
+  try {
+    remoteSha =
+      run('git', ['ls-remote', 'origin', `refs/heads/${branch}`], CALL_TIMEOUT).split(/\s/)[0] ??
+      '';
+  } catch {
+    remoteSha = undefined;
+  }
+  const decision = shouldDeleteBranch({
+    branch,
+    head,
+    remoteSha,
+    keepBranches: [prod, trunk],
+    headPrs: tryJson([
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--state',
+      'all',
+      '--json',
+      'state,headRefOid',
+      '--limit',
+      '20',
+    ]),
+    basePrs: tryJson([
+      'pr',
+      'list',
+      '--base',
+      branch,
+      '--state',
+      'open',
+      '--json',
+      'number',
+      '--limit',
+      '20',
+    ]),
+  });
+  if (decision.startsWith('keep: ')) {
+    if (!quiet) console.info(`keep branch ${branch}: ${decision.slice(6)}`);
+    return;
+  }
+  try {
+    git('branch', '-D', branch);
+    console.info(`deleted local branch ${branch}`);
+  } catch (err) {
+    console.error(`could not delete local branch ${branch}: ${err.message.split('\n')[0]}`);
+  }
+  if (decision === 'local') return; // origin's ref is already gone
+  if (!repo) {
+    console.error(`could not delete origin/${branch}: no repo (set repo in .claude/harness.json)`);
+    return;
+  }
+  try {
+    // gh api, never `git push --delete` (the pre-push hook runs the full gate set).
+    run(
+      'gh',
+      ['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${branch}`],
+      CALL_TIMEOUT
+    );
+    console.info(`deleted origin/${branch}`);
+  } catch (err) {
+    console.error(`could not delete origin/${branch}: ${err.message.split('\n')[0]}`);
+  }
+}
+
+let removed = 0;
+let worktrees = [];
+try {
+  worktrees = parsePorcelain(git('worktree', 'list', '--porcelain'));
+} catch (err) {
+  console.error(`harness-worktree-gc: git worktree list failed: ${err.message}`);
+}
+const started = Date.now();
+let skipped = 0;
+for (const wt of worktrees) {
+  if (wt.path === root) continue;
+  if (skipped || budgetExceeded(afterMerge, Date.now() - started)) {
+    skipped++;
+    continue;
+  }
+  const name = path.relative(root, wt.path);
+  // Cheap local checks first; the gh call only runs for a worktree that could otherwise go.
+  let why = shouldRemove(
+    { ...wt, ageHours: 1e9, dirty: null, prState: 'MERGED', prHead: wt.head, inBase: true },
+    root,
+    cwds,
+    afterMerge,
+    BASES.join(' or ')
+  );
+  if (!why) {
+    try {
+      wt.ageHours = (Date.now() - statSync(wt.path).birthtimeMs) / 3.6e6;
+      wt.dirty = dirtyReason(git('-C', wt.path, 'status', '--porcelain', '--ignored'), REGENERABLE);
+      if (wt.detached) {
+        wt.inBase = BASES.some((r) => isAncestor(wt.head, r));
+      } else if (!wt.dirty && (afterMerge || wt.ageHours >= MIN_AGE_HOURS)) {
+        const pr = JSON.parse(
+          run(
+            'gh',
+            [
+              'pr',
+              'list',
+              '--head',
+              wt.branch,
+              '--state',
+              'all',
+              '--json',
+              'state,headRefOid',
+              '--limit',
+              '1',
+            ],
+            afterMerge ? CALL_TIMEOUT : undefined
+          )
+        )[0];
+        wt.prState = pr?.state;
+        wt.prHead = pr?.headRefOid;
+      }
+      why = shouldRemove(wt, root, cwds, afterMerge, BASES.join(' or '));
+    } catch (err) {
+      why = `check failed (${err.message.split('\n')[0]})`; // unreadable worktree or gh unavailable: keep
+    }
+  }
+  if (why) {
+    if (!quiet) console.info(`keep   ${name}: ${why}`);
+    continue;
+  }
+  if (!apply) {
+    console.info(`would remove ${name} (${wt.branch ?? 'detached'})`);
+    continue;
+  }
+  try {
+    git('worktree', 'remove', '--force', wt.path);
+    removed++;
+    console.info(`removed ${name} (${wt.branch ?? 'detached'})`);
+  } catch (err) {
+    console.error(`could not remove ${name}: ${err.message.split('\n')[0]}`);
+    continue;
+  }
+  // Branch prune is tied to the worktree removed just above, never to a bare branch.
+  if (prunesBranch(wt, afterMerge)) pruneBranch(wt.branch, wt.head, quiet);
+}
+if (skipped && !quiet)
+  console.info(
+    `keep   ${skipped} worktree(s): not examined, over the ${BUDGET_MS / 1000} s budget`
+  );
+if (apply) {
+  try {
+    git('worktree', 'prune');
+  } catch {
+    // prune is housekeeping only
+  }
+}
+if (!quiet || removed)
+  console.info(`${apply ? `removed ${removed}; ` : ''}free disk: ${freeGb(root).toFixed(1)} GB`);

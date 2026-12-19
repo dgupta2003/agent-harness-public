@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// Committed tripwire. A project vendors this file and registers it as its
+// own SessionStart hook in .claude/settings.json, so it runs even when the harness plugin is NOT
+// loaded — the case where the merge gate and write guard would otherwise be silently off.
+// Prints a loud warning (SessionStart stdout reaches the session) and exits 0; it cannot block.
+// Silent when: the project has no harness.json, or no minVersion, or the plugin is installed,
+// enabled, and at least minVersion.
+// Usage: harness-tripwire [--self-check]
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { load, projectRoot } from './harness-config';
+
+const ID = 'harness@agent-harness';
+const readJson = (f) => {
+  try {
+    return JSON.parse(readFileSync(f, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+export const cmp = (a, b) => {
+  const x = String(a).split('.').map(Number);
+  const y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  return 0;
+};
+
+export function directoryVersion(home) {
+  const [plugin, market] = ID.split('@');
+  const known = readJson(join(home, '.claude', 'plugins', 'known_marketplaces.json'))?.[market];
+  if (known?.source?.source !== 'directory') return null;
+  const dir = known.source.path || known.installLocation;
+  const entry = readJson(join(dir, '.claude-plugin', 'marketplace.json'))?.plugins?.find((p) => p.name === plugin);
+  if (typeof entry?.source !== 'string') return null;
+  return readJson(join(dir, entry.source, '.claude-plugin', 'plugin.json'))?.version || null;
+}
+
+// Returns null when fine, else the problem.
+export function check({ root, home, minVersion }) {
+  if (!minVersion) return null;
+  const installed = readJson(join(home, '.claude', 'plugins', 'installed_plugins.json'))?.plugins?.[ID];
+  if (!Array.isArray(installed) || !installed.length) return `plugin ${ID} is not installed`;
+  // Most specific settings file that names the plugin wins: local > project > user.
+  for (const f of [
+    join(root, '.claude', 'settings.local.json'),
+    join(root, '.claude', 'settings.json'),
+    join(home, '.claude', 'settings.json'),
+  ]) {
+    const v = readJson(f)?.enabledPlugins?.[ID];
+    if (v === false) return `plugin ${ID} is disabled in ${f}`;
+    if (v === true) break;
+  }
+  const have = installed.map((e) => e.version).filter(Boolean).sort(cmp).pop();
+  // A local-directory install reports the manifest version; read it from the install path if present.
+  const manifest = installed
+    .map((e) => e.installPath && readJson(join(e.installPath, '.claude-plugin', 'plugin.json'))?.version)
+    .filter(Boolean)
+    .sort(cmp)
+    .pop();
+  // A "directory" marketplace is loaded in place: its folder's manifest is the version that runs, and the
+  // installed_plugins.json record (version, cache path) can be stale. Other sources load the cached copy.
+  const version = directoryVersion(home) || [have, manifest].filter(Boolean).sort(cmp).pop();
+  if (!version || cmp(version, minVersion) < 0)
+    return `plugin ${ID} is ${version || 'unknown version'}, project needs >= ${minVersion}`;
+  return null;
+}
+
+function main() {
+  const root = projectRoot();
+  const r = load(root);
+  if (r.state === 'off') return;
+  if (r.state === 'invalid') return void console.log(`HARNESS CONFIG INVALID: ${r.error}`);
+  const problem = check({ root, home: process.env.HOME || homedir(), minVersion: r.config.minVersion });
+  if (problem)
+    console.log(
+      `HARNESS NOT ACTIVE: ${problem}. The merge gate, write guard and risk steering are OFF in this session.\n` +
+        `Fix: claude plugin install ${ID} --scope project (then restart), or claude plugin update ${ID}.`
+    );
+}
+
+function selfCheck() {
+  const assert = (c, m) => {
+    if (!c) throw new Error(`self-check: ${m}`);
+  };
+  assert(cmp('0.2.0', '0.10.0') < 0 && cmp('1.0.0', '1.0') === 0 && cmp('2.0.1', '2.0.0') > 0, 'semver compare');
+  assert(check({ root: '/nonexistent', home: '/nonexistent', minVersion: '' }) === null, 'no minVersion = silent');
+  assert(/not installed/.test(check({ root: '/nonexistent', home: '/nonexistent', minVersion: '0.1.0' })), 'missing install');
+  assert(existsSync(new URL('./harness-config', import.meta.url)), 'config reader beside this file');
+  assert(directoryVersion('/nonexistent') === null, 'no marketplace record => no directory version');
+  console.log('harness-tripwire self-check ok');
+}
+
+if (process.argv[2] === '--self-check') selfCheck();
+else main();

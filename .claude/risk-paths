@@ -1,0 +1,8 @@
+# Dogfood: the harness gates its own changes.
+# Everything that enforces a gate or runs code on a user's machine is a risk path.
+plugins/harness/hooks/*
+plugins/harness/bin/*
+plugins/harness/.claude-plugin/*
+project-files/githooks/*
+.github/workflows/*
+.claude/*

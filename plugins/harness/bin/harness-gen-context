@@ -1,0 +1,296 @@
+#!/usr/bin/env node
+// Splits the project's canonical context log (harness.json `contextSource`, default .context.md)
+// into per-section fragments + an INDEX under `contextDir` (default .claude/context) so the agents
+// can load only the slice they need instead of re-reading the whole log. Fragments are GENERATED —
+// never hand-edited. The context log is the single source of truth.
+//
+// Usage:  harness-gen-context [--self-check]
+//
+// Robustness notes:
+//  - Dependency-free (Node built-ins only).
+//  - Splits on existing level-2 (`## `) headings — no assumptions about ordering,
+//    phase numbering, or which sections exist. New/removed sections just work.
+//  - Rebuilds the output dir every run, so a deleted section can't leave a stale
+//    fragment behind. Idempotent: same input → byte-identical output.
+//  - TEMPLATE.md comes from the LATEST entry with `### ` subsections: the one whose heading cites
+//    the highest #<number> (PR/issue numbers grow over time), else the highest `Phase N` (last one
+//    on a tie). The log is not in date order, so file position says nothing.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, lstatSync, realpathSync, existsSync, openSync, writeSync, closeSync, constants } from 'node:fs';
+import { join, resolve, relative, isAbsolute, sep, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { load, projectRoot } from './harness-config';
+
+const INDEX_MAX = 8192;
+const FRAGMENT_MAX = 32768;
+const banner = (src) =>
+  `<!-- GENERATED from ${src} — do not edit by hand. Regenerate: harness-gen-context -->`;
+
+function slugger() {
+  const used = new Map();
+  return (heading) => {
+    const pm = /^Phase\s+(\d+)\b/i.exec(heading);
+    let base = pm
+      ? `phase-${pm[1].padStart(2, '0')}`
+      : heading
+          .toLowerCase()
+          .replace(/[`'"()]/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40) || 'section';
+    const n = (used.get(base) || 0) + 1;
+    used.set(base, n);
+    return n === 1 ? base : `${base}-${n}`;
+  };
+}
+
+function firstLine(body) {
+  for (let i = 1; i < body.length; i++) {
+    const t = body[i].trim();
+    if (t && !t.startsWith('#')) return t.replace(/[*_`]/g, '').slice(0, 90);
+  }
+  return '';
+}
+
+/** Pure: the section TEMPLATE.md is derived from (see header), or null. */
+export function latestSection(sections) {
+  let best = null;
+  let bestKey = [-1, -1];
+  for (const s of sections) {
+    if (!s.body.some((l) => /^### /.test(l))) continue;
+    const nums = [...s.heading.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    const pm = /^Phase\s+(\d+)\b/i.exec(s.heading);
+    if (!nums.length && !pm) continue; // reference sections (Key Files, ...) are not entries
+    // Any #number outranks every bare phase number; later sections win ties.
+    const key = nums.length ? [1, Math.max(...nums)] : [0, Number(pm[1])];
+    if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] >= bestKey[1])) {
+      best = s;
+      bestKey = key;
+    }
+  }
+  return best;
+}
+
+/** Pure: context log text -> { files: [[name, content]], warnings }. Throws on no sections. */
+export function build(raw, srcName, outName) {
+  const BANNER = banner(srcName);
+  const sections = [];
+  let cur = null;
+  for (const line of raw.split('\n')) {
+    const m = /^## (.+?)\s*$/.exec(line);
+    if (m) {
+      if (cur) sections.push(cur);
+      cur = { heading: m[1].trim(), body: [line] };
+    } else if (cur) {
+      cur.body.push(line);
+    }
+  }
+  if (cur) sections.push(cur);
+  if (sections.length === 0)
+    throw new Error(`no \`## \` sections found — has the ${srcName} format changed?`);
+
+  const slugFor = slugger();
+  const files = [];
+  const warnings = [];
+  const entries = [];
+  for (const s of sections) {
+    const file = `${slugFor(s.heading)}.md`;
+    const content = `${BANNER}\n\n${s.body.join('\n').replace(/\s+$/, '')}\n`;
+    files.push([file, content]);
+    entries.push({ heading: s.heading, file, desc: firstLine(s.body) });
+    const bytes = Buffer.byteLength(content);
+    if (bytes > FRAGMENT_MAX)
+      warnings.push(`${file} is ${bytes} bytes (> 32KB) — split that section in ${srcName}`);
+  }
+
+  // --- INDEX.md: cheap "what exists & where" map agents load first ---
+  const indexBody = [
+    BANNER,
+    '',
+    '# Context Index',
+    '',
+    'Load this first, then read only the fragment(s) you need.',
+    `\`${srcName}\` (in the repo root) is the canonical source; these are generated slices.`,
+    '',
+    '| Section | Fragment | Summary |',
+    '| --- | --- | --- |',
+    ...entries.map(
+      (e) =>
+        `| ${e.heading.replace(/\|/g, '\\|')} | \`${e.file}\` | ${e.desc.replace(/\|/g, '\\|')} |`
+    ),
+    '',
+  ].join('\n');
+  files.push(['INDEX.md', indexBody]);
+  const indexBytes = Buffer.byteLength(indexBody);
+  if (indexBytes > INDEX_MAX) warnings.push('INDEX.md exceeds 8KB — consider trimming summaries');
+
+  // --- TEMPLATE.md: skeleton derived from the latest entry, so the docs agent never has
+  //     to read the whole log just to copy the format ---
+  const latest = latestSection(sections);
+  const templateInner = latest
+    ? [
+        '## Phase N — <Title>',
+        '',
+        ...latest.body.filter((l) => /^### /.test(l)).flatMap((h) => [h, '']),
+      ].join('\n')
+    : '## Phase N — <Title>\n\n### Problem\n\n### Solution\n\n### Modified files\n\n### Gotchas\n';
+  files.push([
+    'TEMPLATE.md',
+    `${BANNER}\n\n<!-- Canonical entry skeleton (derived from the latest entry). The docs agent writes a new entry into ${srcName} following this shape, then reruns harness-gen-context. -->\n\n${templateInner}\n`,
+  ]);
+  const summary = `wrote ${entries.length} fragments + INDEX.md (${indexBytes} bytes) + TEMPLATE.md to ${outName}/`;
+  return { files, warnings, summary };
+}
+
+// The output dir is deleted and rebuilt, so refuse anything that is not a strict, untracked
+// subfolder of the project (security review): absolute paths, `..`, the root itself, tracked files.
+export function unsafeOutDir(root, contextDir, tracked = () => false) {
+  if (typeof contextDir !== 'string' || !contextDir || isAbsolute(contextDir)) return 'must be a relative path';
+  const out = resolve(root, contextDir);
+  const rel = relative(resolve(root), out);
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel) || !out.startsWith(resolve(root) + sep))
+    return 'must be a folder inside the project, not the project itself';
+  if (rel.split(sep).includes('.git')) return 'must not be inside .git';
+  if (tracked(rel)) return 'holds git-tracked files; it must be a generated, untracked folder';
+  return null;
+}
+
+function selfCheck() {
+  const log = [
+    '# Log',
+    'preamble',
+    '## Phase 40 — first',
+    'one',
+    '### Old',
+    '## Phase 40 (#113) — later',
+    '### Problem',
+    '### Solution (branch x)',
+    '## Wave 3 (PR #1206; closes #1124)',
+    'newest',
+    '### Problem',
+    '### Solution',
+    '## Phase 12 — old phase',
+    '### Ancient',
+    '## Key Files',
+    '### Not an entry',
+    '## Key Files',
+    'dup',
+  ].join('\n');
+  const { files, warnings } = build(log, 'LOG.md', 'ctx');
+  const names = files.map(([n]) => n);
+  assert.deepEqual(names, [
+    'phase-40.md',
+    'phase-40-2.md',
+    'wave-3-pr-1206-closes-1124.md',
+    'phase-12.md',
+    'key-files.md',
+    'key-files-2.md',
+    'INDEX.md',
+    'TEMPLATE.md',
+  ]);
+  const get = (n) => files.find(([f]) => f === n)[1];
+  assert.match(get('phase-40.md'), /^<!-- GENERATED from LOG\.md .* harness-gen-context -->\n\n## Phase 40 — first\none\n### Old\n$/);
+  const tpl = get('TEMPLATE.md');
+  assert.match(tpl, /### Problem\n\n### Solution\n/, 'template from the highest #number entry');
+  assert.doesNotMatch(tpl, /Old|branch x|Ancient|Not an entry/);
+  assert.match(get('INDEX.md'), /\| Phase 40 — first \| `phase-40\.md` \| one \|/);
+  assert.match(get('INDEX.md'), /`LOG\.md` \(in the repo root\)/);
+  assert.deepEqual(warnings, []);
+  // no #numbers: highest phase wins, the later one on a tie (was: the first `## Phase 40`)
+  const phases = '## Phase 40 — a\n### A\n## Phase 40 — b\n### B\n## Phase 9 — c\n### C\n';
+  assert.match(build(phases, 'L', 'o').files.at(-1)[1], /### B\n/);
+  // no entry at all: default skeleton
+  assert.match(build('## Notes\ntext\n', 'L', 'o').files.at(-1)[1], /### Problem\n\n### Solution\n\n### Modified files\n\n### Gotchas\n/);
+  // size budgets
+  const big = build(`## Big\n${'x'.repeat(FRAGMENT_MAX)}\n`, 'L', 'o').warnings;
+  assert.equal(big.length, 1);
+  assert.match(big[0], /^big\.md is \d+ bytes \(> 32KB\)/);
+  const many = Array.from({ length: 120 }, (_, i) => `## Section ${i}\n${'d'.repeat(80)}`).join('\n');
+  assert.ok(build(many, 'L', 'o').warnings.some((w) => /INDEX\.md exceeds 8KB/.test(w)));
+  assert.throws(() => build('no headings', 'L', 'o'), /no `## ` sections found — has the L format/);
+  // idempotent
+  assert.deepEqual(build(log, 'LOG.md', 'ctx'), build(log, 'LOG.md', 'ctx'));
+  // unsafeOutDir: only a strict, untracked subfolder may be deleted and rebuilt.
+  for (const d of ['', '.', './', '..', '../x', '/tmp/x', 'a/../..', 'a/../../b'])
+    assert.ok(unsafeOutDir('/p', d), `should refuse contextDir "${d}"`);
+  assert.equal(unsafeOutDir('/p', '.claude/context'), null);
+  assert.ok(unsafeOutDir('/p', 'src', (rel) => rel === 'src'), 'tracked folder refused');
+  console.info('harness-gen-context self-check OK');
+}
+
+function fail(msg) {
+  console.error(`harness-gen-context: ${msg}`);
+  process.exit(1);
+}
+
+function main() {
+  const root = projectRoot({});
+  const cfg = load(root);
+  if (cfg.state === 'off') {
+    console.error('harness off: no .claude/harness.json');
+    process.exit(0);
+  }
+  if (cfg.state === 'invalid') {
+    console.error(`harness-config: ${cfg.error}`);
+    process.exit(2);
+  }
+  const { contextSource, contextDir } = cfg.config;
+  const SRC = join(root, contextSource);
+  const bad = unsafeOutDir(root, contextDir, (rel) => {
+    try {
+      return execFileSync('git', ['-C', root, 'ls-files', '--', rel], { encoding: 'utf8' }).trim() !== '';
+    } catch {
+      return true; // fail closed: cannot tell, so treat as tracked
+    }
+  });
+  if (bad) fail(`contextDir "${contextDir}" ${bad} — refusing to delete it (.claude/harness.json)`);
+  const OUT = join(root, contextDir);
+  let raw;
+  try {
+    raw = readFileSync(SRC, 'utf8');
+  } catch {
+    fail(`cannot read ${SRC} — create it, or point contextSource in .claude/harness.json at the log`);
+  }
+  let r;
+  try {
+    r = build(raw, contextSource, contextDir);
+  } catch (e) {
+    fail(e.message);
+  }
+  // --- refresh the output dir without a recursive delete (security review) ---
+  // The real path of OUT (or its nearest existing parent) must stay inside the real project root, and
+  // OUT itself must not be a symlink. Only regular .md files directly inside OUT that start with the
+  // GENERATED banner are removed: whatever else is there was not written by this tool and is left alone.
+  const realRoot = realpathSync(root);
+  let probe = OUT;
+  while (!existsSync(probe)) probe = dirname(probe);
+  const realProbe = realpathSync(probe);
+  if (realProbe !== realRoot && !realProbe.startsWith(realRoot + sep))
+    fail(`contextDir "${contextDir}" resolves outside the project (${realProbe}) — refusing`);
+  if (existsSync(OUT) && lstatSync(OUT).isSymbolicLink())
+    fail(`contextDir "${contextDir}" is a symlink — refusing to write through it`);
+  mkdirSync(OUT, { recursive: true });
+  for (const name of readdirSync(OUT)) {
+    const f = join(OUT, name);
+    const st = lstatSync(f);
+    if (!st.isFile() || !name.endsWith('.md')) continue;
+    if (readFileSync(f, 'utf8').startsWith('<!-- GENERATED from ')) rmSync(f);
+  }
+  // O_NOFOLLOW: a fragment path that is a symlink fails here instead of writing through it.
+  const { O_WRONLY, O_CREAT, O_TRUNC, O_NOFOLLOW } = constants;
+  for (const [name, content] of r.files) {
+    let fd;
+    try {
+      fd = openSync(join(OUT, name), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644);
+    } catch (e) {
+      fail(`refusing to write ${join(contextDir, name)}: ${e.code === 'ELOOP' ? 'it is a symlink' : e.message}`);
+    }
+    writeSync(fd, content);
+    closeSync(fd);
+  }
+  console.info(`harness-gen-context: ${r.summary}`);
+  for (const w of r.warnings) console.warn(`  warning: ${w}`);
+}
+
+if (process.argv.includes('--self-check')) selfCheck();
+else main();

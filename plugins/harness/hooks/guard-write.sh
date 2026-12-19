@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# PreToolUse hook on Edit|Write.
+#
+# Two jobs:
+#   1. BLOCK (exit 2) writes to secrets, to the harness's own permission file and to the
+#      project's `guardWrite.block` globs.
+#   2. STEER (additionalContext) writes to risk-path files by restating the invariants
+#      a fresh subagent would otherwise have to re-derive from scratch. The text comes from the
+#      project: files named by `guardWrite.steer.risk` / `guardWrite.steer.strict`.
+#
+# Steering, not gating, on the risk paths: active phases edit those files constantly and a
+# blocking hook there would be disabled within a day.
+# Config: absent => off (exit 0); invalid => every write blocked (exit 2) until it is fixed.
+set -uo pipefail
+
+payload=$(cat)
+
+file_path=$(printf '%s' "$payload" | python3 -c '
+import json, os, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+p = d.get("tool_input", {}).get("file_path", "") or ""
+# Two forms (security review): the lexical path (`docs/../secrets/x` normalised, symlinks kept) and the
+# realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
+# A control character (e.g. a newline) would split the two lines below differently: refuse it.
+if any(ord(c) < 32 or ord(c) == 127 for c in p): print("CTRL"); sys.exit(0)
+if p: print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
+' 2>/dev/null)
+
+if [ "$file_path" = CTRL ]; then
+  echo "BLOCKED by guard-write: the file path contains a control character. Ask the user to write this file by hand." >&2
+  exit 2
+fi
+
+[ -z "$file_path" ] && exit 0
+lexical_path=$(printf '%s\n' "$file_path" | sed -n 1p)
+file_path=$(printf '%s\n' "$file_path" | sed -n 2p)
+
+here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
+cfg=$("$bin/harness-config" sh riskPaths guardWrite.block guardWrite.steer.risk guardWrite.steer.strict 2>&1)
+case $? in
+  0) eval "$cfg" ;;
+  3) exit 0 ;;
+  # Invalid config: block every write, harness.json included (it is hand-edit only, below).
+  *) echo "BLOCKED by guard-write: $cfg Ask the user to fix .claude/harness.json by hand; agents never edit it." >&2; exit 2 ;;
+esac
+root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+root="$(cd "$root" 2>/dev/null && pwd -P || printf %s "$root")"  # match the realpath above
+rel="${file_path#"$root"/}"
+lexical_root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+lexical_rel="${lexical_path#"$lexical_root"/}"
+
+# --- 1. Hard blocks -----------------------------------------------------------------
+for cand in "$file_path" "$lexical_path"; do
+case "$cand" in
+  *.env|*.env.*)
+    echo "BLOCKED: $cand holds secrets and is never edited by an agent. Ask the user to change it by hand." >&2
+    exit 2
+    ;;
+  */.claude/harness.json|.claude/harness.json)
+    echo "BLOCKED: .claude/harness.json is the harness's policy switchboard (merge gate, write blocks, steering). Ask the user to change it by hand." >&2
+    exit 2
+    ;;
+  */.claude/settings.json|.claude/settings.json)
+    echo "BLOCKED: .claude/settings.json is the harness's own permission file. A self-modifying harness cannot be reviewed. Ask the user to change it by hand." >&2
+    exit 2
+    ;;
+esac
+done
+# ponytail: globs are space-separated in the config read, so a glob cannot contain a space.
+set -f
+for g in $HC_guardWrite_block; do
+  # shellcheck disable=SC2053
+  if [[ "$rel" == $g || "$file_path" == $g || "$lexical_rel" == $g || "$lexical_path" == $g ]]; then
+    echo "BLOCKED: $file_path matches guardWrite.block ($g) in .claude/harness.json. Ask the user to change it by hand." >&2
+    exit 2
+  fi
+done
+set +f
+
+# --- 2. Risk-path steering (paths: config riskPaths) ---------------------------------
+# A path matched only by the `# @strict-paths` block (access, CSP, data layer, harness) gets the
+# strict-path note; anything matched above it gets the risk-path invariants.
+strict_only() {
+    local line sec=pay pay=0 strict=0
+    while IFS= read -r line; do
+        case "$line" in '# @strict-paths'*) sec=strict; continue ;; esac
+        line="${line%%#*}"; line="${line//[[:space:]]/}"
+        { [ -z "$line" ] || [ "${line:0:1}" = "!" ]; } && continue
+        # shellcheck disable=SC2053
+        if [[ "$rel" == $line ]]; then
+            if [ "$sec" = pay ]; then pay=1; else strict=1; fi
+        fi
+    done < "$root/$HC_riskPaths"
+    [ "$pay" = 0 ] && [ "$strict" = 1 ]
+}
+
+steer() { # $1 = steer file (root-relative); missing/unset => no injection
+    [ -n "$1" ] || return 0
+    [ -f "$root/$1" ] || { echo "guard-write: steer file $1 (in .claude/harness.json) is missing; no invariants injected." >&2; return 0; }
+    python3 - "$root/$1" <<'PY'
+import json, sys
+print(json.dumps({
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "additionalContext": open(sys.argv[1]).read().rstrip("\n")
+  }
+}))
+PY
+}
+
+if bash "$bin/harness-is-risk-path" "$rel" >/dev/null 2>&1 && strict_only; then
+    steer "$HC_guardWrite_steer_strict"
+elif bash "$bin/harness-is-risk-path" "$rel" >/dev/null 2>&1; then
+    steer "$HC_guardWrite_steer_risk"
+fi
+
+exit 0

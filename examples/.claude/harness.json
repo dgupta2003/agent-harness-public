@@ -1,0 +1,22 @@
+{
+  "prefix": "acme",
+  "name": "Acme Shop",
+  "trunk": "staging",
+  "prod": "main",
+  "riskPaths": ".claude/risk-paths",
+  "commands": {
+    "test": "npm test",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck"
+  },
+  "mergeGate": { "enabled": true },
+  "guardWrite": {
+    "block": ["*service-account*.json", "scripts/harness/*"],
+    "steer": { "risk": ".claude/rules/steer-risk.md", "strict": ".claude/rules/steer-strict.md" }
+  },
+  "retro": { "paths": ["src/"] },
+  "staleWatch": [".claude", "scripts/harness"],
+  "advisor": { "since": "2026-12-01" },
+  "visual": { "widths": [375, 768, 1440] },
+  "minVersion": "0.5.5"
+}

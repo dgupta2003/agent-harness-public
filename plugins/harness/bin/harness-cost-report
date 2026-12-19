@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+// Summarize the cost-tracker metrics into an A/B signal: what did a stretch of
+// work cost, per branch.
+// Pairs with harness-audit — audit says the harness is wired right, this says what it costs.
+// Read-only; prints a table. Machine-wide (~/.claude/metrics), so it needs no harness.json.
+//
+//   harness-cost-report                     # all sessions, grouped by branch
+//   harness-cost-report --branch feature/x  # one branch
+//   harness-cost-report --since 2026-09-05  # rows at/after a date
+//   harness-cost-report --json
+//   harness-cost-report --self-check
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = path.join(os.homedir(), '.claude', 'metrics');
+const readJsonl = (f) => {
+  try {
+    return readFileSync(path.join(dir, f), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+
+const arg = (flag) => {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 ? process.argv[i + 1] : null;
+};
+const wantBranch = arg('--branch');
+const since = arg('--since');
+
+/** Pure: filter cost rows and group them by branch, most expensive first. */
+export function summarize(costs, { since, branch: wantBranch } = {}) {
+  if (since) costs = costs.filter((r) => (r.ts || '') >= since);
+  if (wantBranch) costs = costs.filter((r) => r.branch === wantBranch);
+
+  // Group by branch.
+  const groups = {};
+  for (const r of costs) {
+    const b = r.branch || '(unknown)';
+    const g = (groups[b] ||= {
+      branch: b,
+      sessions: 0,
+      output: 0,
+      cache_read: 0,
+      cache_creation: 0,
+      input: 0,
+      usd: 0,
+    });
+    g.sessions++;
+    g.output += r.tokens?.output || 0;
+    g.cache_read += r.tokens?.cache_read || 0;
+    g.cache_creation += r.tokens?.cache_creation || 0;
+    g.input += r.tokens?.input || 0;
+    g.usd += r.approx_usd || 0;
+  }
+  const rows = Object.values(groups).sort((a, b) => b.usd - a.usd);
+  const totals = rows.reduce(
+    (t, r) => {
+      for (const k of ['sessions', 'output', 'cache_read', 'cache_creation', 'input', 'usd'])
+        t[k] += r[k];
+      return t;
+    },
+    { sessions: 0, output: 0, cache_read: 0, cache_creation: 0, input: 0, usd: 0 }
+  );
+  return { rows, totals };
+}
+
+if (process.argv.includes('--self-check')) {
+  const c = [
+    { ts: '2026-09-01', branch: 'a', tokens: { output: 10, cache_read: 5 }, approx_usd: 1 },
+    { ts: '2026-09-06', branch: 'a', tokens: { output: 1, input: 2 }, approx_usd: 2 },
+    { ts: '2026-09-07', branch: 'b', approx_usd: 5 },
+    { ts: '2026-09-08', tokens: { cache_creation: 3 } },
+  ];
+  const all = summarize(c);
+  assert.deepEqual(
+    all.rows.map((r) => r.branch),
+    ['b', 'a', '(unknown)'],
+    'grouped by branch, most expensive first'
+  );
+  assert.deepEqual(all.rows[1], {
+    branch: 'a',
+    sessions: 2,
+    output: 11,
+    cache_read: 5,
+    cache_creation: 0,
+    input: 2,
+    usd: 3,
+  });
+  assert.equal(all.totals.sessions, 4);
+  assert.equal(all.totals.usd, 8);
+  assert.equal(all.totals.cache_creation, 3);
+  assert.equal(summarize(c, { since: '2026-09-06' }).totals.sessions, 3, '--since');
+  assert.equal(summarize(c, { branch: 'a' }).totals.usd, 3, '--branch');
+  assert.equal(summarize([], {}).rows.length, 0);
+  console.info('harness-cost-report self-check OK');
+  process.exit(0);
+}
+
+const { rows, totals } = summarize(readJsonl('costs.jsonl'), { since, branch: wantBranch });
+
+if (process.argv.includes('--json')) {
+  console.info(JSON.stringify({ rows, totals }, null, 2));
+  process.exit(0);
+}
+
+const m = (n) => (n / 1e6).toFixed(2) + 'M';
+const usd = (n) => '$' + n.toFixed(2);
+console.info(
+  `\nCost report${wantBranch ? ` — ${wantBranch}` : ''}${since ? ` (since ${since})` : ''}\n`
+);
+if (rows.length === 0) {
+  console.info(
+    '  (no cost rows yet — the Stop hook writes ~/.claude/metrics/costs.jsonl as sessions end)\n'
+  );
+} else {
+  console.info('  branch                                   sess   output  cache_rd   ~usd');
+  console.info('  ' + '-'.repeat(74));
+  for (const r of rows) {
+    console.info(
+      '  ' +
+        r.branch.slice(0, 40).padEnd(40) +
+        String(r.sessions).padStart(4) +
+        '  ' +
+        m(r.output).padStart(7) +
+        '  ' +
+        m(r.cache_read).padStart(8) +
+        '  ' +
+        usd(r.usd).padStart(8)
+    );
+  }
+  console.info('  ' + '-'.repeat(74));
+  console.info(
+    '  ' +
+      'TOTAL'.padEnd(40) +
+      String(totals.sessions).padStart(4) +
+      '  ' +
+      m(totals.output).padStart(7) +
+      '  ' +
+      m(totals.cache_read).padStart(8) +
+      '  ' +
+      usd(totals.usd).padStart(8)
+  );
+  console.info(`\n  approx_usd is a rough model-rate estimate; token counts are exact.`);
+}

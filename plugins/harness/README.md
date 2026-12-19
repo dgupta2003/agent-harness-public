@@ -1,0 +1,70 @@
+# harness plugin
+
+In-session mechanism for the agent pipeline: agents, skills, Claude Code hooks and `bin/` tools.
+Project policy (risk paths, invariants, checklists) lives in each project and is read at run time.
+
+## Contract (every file in this plugin follows it)
+
+### 1. Per-project config: `.claude/harness.json`
+Read only through `bin/harness-config`. Three states:
+
+| State | harness-config exit | Hooks | Skills/agents |
+|---|---|---|---|
+| no `harness.json` | 3 | exit 0 silently (harness off here) | say the project has no harness config and stop (exception: `visual-pass` and `benchmark` still run with defaults and say so — measuring a screen or checking the industry is useful anywhere) |
+| invalid / missing required key | 2 | blocking hooks exit 2 with its message; nudge hooks print a warning, exit 0 | stop and report |
+| ok | 0 | normal behaviour | normal |
+
+Keys (required: `prefix`, `trunk`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `prefix` | — | short project id (`acme`) |
+| `name` | prefix | display name in banners |
+| `trunk` | — | integration branch PRs target (`staging`) |
+| `prod` | `main` | production branch |
+| `repo` | from `git remote origin` | `owner/name` |
+| `riskPaths` | `.claude/risk-paths` | glob list file; format below |
+| `markerPrefix` | prefix | PR stage markers are `<!-- <markerPrefix>:<stage> -->` |
+| `contextSource` / `contextDir` | `.context.md` / `.claude/context` | context log and generated fragments |
+| `commands.test` / `.lint` / `.typecheck` | none | project commands agents and checks run |
+| `backlog.blockerLabel` / `backlog.tracker` | `p0-blocker` / none | issue label for blockers; tracker issue number |
+| `mergeGate.enabled` | `false` | turn the merge gate on |
+| `mergeGate.stages` | `code-review security qa ops` | markers required before `gh pr merge` |
+| `mergeGate.naLine` | `n/a: no money/auth/rules path` | security skip line that does not count on risk PRs |
+| `guardWrite.block` | `[]` | extra globs never written (always blocked: `.env*`, `.claude/settings.json`) |
+| `guardWrite.steer.risk` / `.strict` | none | files whose text is injected when editing a risk / strict-only path |
+| `retro.paths` | `src/` | paths whose change triggers the retro nudge |
+| `staleWatch` | `.claude` | pathspecs compared with `origin/<trunk>` for the HARNESS STALE banner |
+| `scenarioTests` | `[]` | extra scenario-test locations: `[{"root": "e2e", "pattern": "<regex>"}]` |
+| `benchmark.required` / `benchmark.since` | `true` / `2026-12-18` | new specs (not `*.plan.md`) and change proposals dated on/after `since` need `## Benchmark` (`n/a: <reason>` allowed for fixes) |
+| `advisor.since` | none (every dated spec) | specs and change proposals dated on/after this need `## Advisor review` (`harness-spec-advisor-check`); older ones are exempt |
+| `visual.widths` / `visual.command` | `[375, 768, 1440]` / none | widths `/harness:visual-pass` measures; a project command that runs its own screenshot/audit suite |
+| `docsPaths` | `specs/**`, `docs/**`, root `*.md` (+ `contextSource`) | paths `harness-docs-only` treats as unable to change behaviour (merge-gate advisor carry, pre-push skip). A docs path must also be a plain, non-executable file with a document/image extension (md, txt, rst, adoc, png, jpg, gif, webp). Never docs: the risk list, any dot-directory, `.claude/`/`.githooks/`/`.github/` at any depth, `scripts/harness/`, `plugins/`, agent instruction files, files `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` import with `@path` |
+| `commands.install` | `npm ci` if `package.json` | how `harness-lane` installs dependencies when it cannot clone the main checkout's; runs with the Node major pinned in `.nvmrc` / `.node-version` (newest nvm match) |
+| `gc.regenerable` | `[]` | extra ignored directories `harness-worktree-gc` may delete with a merged lane |
+| `banner.status.heading` | none | heading of the context-log table whose last row the session banner reports as "last done" |
+| `auditAllowlist` | `.audit-allowlist.json` | dependency-audit allowlist used by `harness-audit-gate` |
+| `minVersion` | none | project expects at least this plugin version: the plugin banner warns, and the committed `harness-tripwire` SessionStart hook warns when the plugin is missing, disabled or older |
+
+### 2. Risk-path list format
+One bash glob per line, repo-relative, `*` spans `/`. `!glob` excludes (checked first). `#` comments.
+A line starting `# @strict-paths` starts the strict block: matches below it are "strict-only".
+
+### 3. Names
+- Agents: `agents/<role>.md` → invoked as `harness:<role>` (`harness:developer`, `harness:security`,
+  `harness:qa`, `harness:ops`, `harness:docs`). Never a project prefix.
+- Skills: `skills/<name>/SKILL.md` → `/harness:<name>` (`/harness:task`, `/harness:code-review`, …).
+- Tools: `bin/harness-<verb>`, executable, no extension, `#!/usr/bin/env node` (ESM via this
+  folder's `package.json`) or `#!/usr/bin/env bash` (bash 3.2 safe). On the Bash tool's PATH while
+  the plugin is enabled, so skills call them by bare name.
+- Hooks: `hooks/<name>.sh|.mjs`, registered in `hooks/hooks.json` with
+  `"${CLAUDE_PLUGIN_ROOT}/hooks/<name>"`. Hooks find `bin/` as `$(dirname "$0")/../bin`.
+
+### 4. Rules
+- No project literals in plugin files: no project names, repo slugs, `origin/staging`,
+  `src/app/...`, vendor names (CI greps for these). Use config keys; say "the trunk", "the risk-path list".
+- Skills and agents never reference `.claude/hooks/...` or `scripts/...`; call `bin/harness-*`.
+- Project knowledge comes from the project at run time: `AGENTS.md`/`CLAUDE.md`, `.claude/harness.json`,
+  `.claude/rules/<role>.md` (role checklists, e.g. `rules/security.md`), the risk-path list.
+- Every `bin/` tool with logic has `--self-check` (pure asserts, no network) and CI runs it.
+- Fail closed where the original did; keep every documented ceiling comment (`ponytail:`).

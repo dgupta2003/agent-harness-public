@@ -1,0 +1,36 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - name: Validate marketplace and plugin
+        run: |
+          claude plugin validate .
+          claude plugin validate plugins/harness
+      - name: Lint shell
+        run: shellcheck --severity=warning plugins/harness/hooks/*.sh plugins/harness/bin/harness-test-lock project-files/githooks/pre-push
+      - name: bin self-checks
+        run: |
+          for f in plugins/harness/bin/*; do
+            if grep -q -- '--self-check' "$f"; then echo "== $f"; "$f" --self-check; fi
+          done
+      - name: Tests
+        run: node --test tests/*.test.mjs
+      - name: No project literals in the plugin
+        run: |
+          if grep -rniE --exclude=README.md 'razorpay|firebase|apphosting|origin/staging|/Users/|/home/[a-z]' plugins/harness; then
+            echo "Project literal found in plugin (see plugins/harness/README.md, Contract §4)"; exit 1
+          fi
+      - name: Plugin Markdown calls bin tools, not repo paths
+        run: |
+          if grep -rnE '\.claude/hooks/|(^|[^-])scripts/' plugins/harness/agents plugins/harness/skills; then
+            echo "Use bin/harness-* tools (Contract §4)"; exit 1
+          fi

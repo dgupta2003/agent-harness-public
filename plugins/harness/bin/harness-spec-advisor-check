@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// Also (benchmark.required, on by default): every new spec under specs/ (not *.plan.md) and every
+// change proposal dated on or after benchmark.since carries `## Benchmark` — how established products
+// and standards do it (/harness:benchmark). A fix or chore may write `## Benchmark` + `n/a: <reason>`.
+//
+// Every spec or plan under specs/ (and every specs/changes/<date>-<slug>/proposal.md) dated on or
+// after `advisor.since` (unset: every dated spec) must record its advisor pass in a
+// `## Advisor review` (or `## Advisor amendments`) section — the advisor hole-pokes a design BEFORE
+// the Owner reviews it (/harness:task checkpoint 0). Run by the project's pre-push hook, from the
+// project root (git top level of the cwd).
+//
+//   harness-spec-advisor-check              # check specs/, exit 1 on a miss; 2 if the harness is off
+//   harness-spec-advisor-check --self-check # pure asserts, no files
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { load, projectRoot } from './harness-config';
+
+const HEADING = /^## Advisor (review|amendments)\b/m;
+
+const BENCHMARK = /^## Benchmark\b/m;
+
+// files: {name, text}; name is a spec file name or `specs/changes/<folder>/proposal.md`.
+export function noBenchmark(files, since) {
+  return files
+    .filter(({ name }) => !name.endsWith('.plan.md'))
+    .filter(({ name }) => {
+      const date = /(?:^|\/)(\d{4}-\d{2}-\d{2})-[^/]+(?:\.md|\/proposal\.md)$/.exec(name)?.[1];
+      return date && date >= since;
+    })
+    .filter(({ text }) => !BENCHMARK.test(text))
+    .map(({ name }) => name);
+}
+
+// since: 'YYYY-MM-DD' or '' (every dated spec); older specs predate the rule and are not back-filled.
+export function missing(files, since = '') {
+  return files
+    .filter(({ name }) => /^\d{4}-\d{2}-\d{2}-.+\.md$/.test(name) && name.slice(0, 10) >= since)
+    .filter(({ text }) => !HEADING.test(text))
+    .map(({ name }) => name);
+}
+
+// Change folders: `entries` are {name, text} where text is undefined when proposal.md is absent.
+// Only dated folders count (TEMPLATE.md and the like are ignored); plan.md is never read (it is
+// reviewed together with its proposal, checkpoint 0).
+export function folderGaps(entries, since = '') {
+  const dated = entries.filter(({ name }) => /^\d{4}-\d{2}-\d{2}-.+/.test(name));
+  const bad = dated
+    .filter(({ name, text }) => text === undefined && name.slice(0, 10) >= since)
+    .map(({ name }) => `specs/changes/${name}: no proposal.md`);
+  const withText = dated
+    .filter(({ text }) => text !== undefined)
+    .map(({ name, text }) => ({ name: `${name}.md`, text }));
+  return [...bad, ...missing(withText, since).map((n) => `specs/changes/${n.slice(0, -3)}/proposal.md`)];
+}
+
+if (process.argv.includes('--self-check')) {
+  const C = '2026-10-15';
+  assert.deepEqual(missing([{ name: '2026-10-14-old.plan.md', text: 'x' }], C), []);
+  assert.deepEqual(missing([{ name: '2020-01-01-any.md', text: 'x' }]), ['2020-01-01-any.md']);
+  assert.deepEqual(missing([{ name: '2026-10-15-new-design.md', text: '# T\n' }], C), [
+    '2026-10-15-new-design.md',
+  ]);
+  assert.deepEqual(missing([{ name: '2026-10-15-a.plan.md', text: '## Advisor review\n' }]), []);
+  assert.deepEqual(
+    missing([{ name: '2026-11-01-b.plan.md', text: '## Advisor amendments (Fable)\n' }]),
+    []
+  );
+  assert.deepEqual(missing([{ name: 'README.md', text: '' }]), []);
+  const D = '2026-11-01-x';
+  assert.deepEqual(folderGaps([{ name: D, text: undefined }]), [
+    `specs/changes/${D}: no proposal.md`,
+  ]);
+  assert.deepEqual(folderGaps([{ name: D, text: '# P\n' }]), [`specs/changes/${D}/proposal.md`]);
+  assert.deepEqual(folderGaps([{ name: D, text: '## Advisor review\n' }]), []);
+  assert.deepEqual(folderGaps([{ name: 'TEMPLATE.md', text: undefined }]), []);
+  assert.deepEqual(folderGaps([{ name: '2026-10-01-old', text: undefined }], C), []);
+  const S = '2026-12-18';
+  assert.deepEqual(noBenchmark([{ name: '2026-12-20-feat-x.md', text: '# x' }], S), ['2026-12-20-feat-x.md']);
+  assert.deepEqual(noBenchmark([{ name: '2026-12-20-feat-x.md', text: '## Benchmark\nn/a: fix' }], S), []);
+  assert.deepEqual(noBenchmark([{ name: '2026-12-20-x.plan.md', text: '# x' }], S), []);
+  assert.deepEqual(noBenchmark([{ name: '2026-12-01-old.md', text: '# x' }], S), []);
+  assert.deepEqual(noBenchmark([{ name: 'README.md', text: '' }], S), []);
+  assert.deepEqual(
+    noBenchmark([{ name: 'specs/changes/2026-12-20-y/proposal.md', text: '# y' }], S),
+    ['specs/changes/2026-12-20-y/proposal.md']
+  );
+  console.info('harness-spec-advisor-check self-check OK');
+  process.exit(0);
+}
+
+const root = projectRoot({});
+const cfg = load(root);
+if (cfg.state === 'off') {
+  console.error('harness off: no .claude/harness.json');
+  process.exit(2);
+}
+if (cfg.state === 'invalid') {
+  console.error(`harness-config: ${cfg.error}`);
+  process.exit(2);
+}
+process.chdir(root);
+const advisorSince = cfg.config.advisor?.since || '';
+
+// A project without specs/ has nothing to check (the original read it unconditionally).
+const files = existsSync('specs')
+  ? readdirSync('specs', { withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => ({ name: d.name, text: readFileSync(`specs/${d.name}`, 'utf8') }))
+  : [];
+const bad = missing(files, advisorSince);
+const proposals = []; // for the benchmark rule
+
+// Change proposals: specs/changes/<date>-<slug>/proposal.md (plan.md and undated entries skipped).
+if (existsSync('specs/changes')) {
+  const entries = readdirSync('specs/changes', { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const path = `specs/changes/${d.name}/proposal.md`;
+      return { name: d.name, text: existsSync(path) ? readFileSync(path, 'utf8') : undefined };
+    });
+  bad.push(...folderGaps(entries, advisorSince));
+  for (const e of entries)
+    if (e.text !== undefined) proposals.push({ name: `specs/changes/${e.name}/proposal.md`, text: e.text });
+}
+const { required, since } = cfg.config.benchmark || {};
+const noBench = required ? noBenchmark([...files, ...proposals], since) : [];
+if (bad.length)
+  console.error(
+    `specs without a "## Advisor review" section (run the advisor before the Owner reviews; /harness:task checkpoint 0):\n  ${bad.join('\n  ')}`
+  );
+if (noBench.length)
+  console.error(
+    `specs without a "## Benchmark" section (how established products and standards do it; /harness:benchmark; a fix or chore may write "n/a: <reason>"):\n  ${noBench.join('\n  ')}`
+  );
+if (bad.length || noBench.length) process.exit(1);

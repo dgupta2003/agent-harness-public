@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+// Post a pipeline stage marker on a PR (#1091). The merge-gate hook wants one comment per stage
+// whose first line is `<!-- <markerPrefix>:<stage> -->`; the advisor marker also carries the reviewed
+// head sha. markerPrefix and the security n/a line come from .claude/harness.json
+// (markerPrefix, mergeGate.naLine).
+//
+//   harness-marker <PR> <code-review|security|qa|ops> --body-file <f>
+//   harness-marker <PR> security --na           # the mergeGate.naLine text
+//   harness-marker <PR> advisor --sha <sha> --body-file <f>
+//   harness-marker <PR> advisor --sha <sha> --skipped "<why>"   # not valid on risk paths
+//   harness-marker --self-check                 # pure asserts, no network
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { load, projectRoot } from './harness-config';
+
+export const STAGES = ['code-review', 'security', 'qa', 'ops', 'advisor'];
+const DEFAULT_NA = 'n/a: no money/auth/rules path';
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Pure: the comment text. `sha` is the full head sha (advisor only).
+ * @param {{stage: string, body?: string, sha?: string, na?: boolean, skipped?: string, prefix: string, naLine?: string}} o
+ */
+export function buildBody({ stage, body = '', sha, na = false, skipped, prefix, naLine = DEFAULT_NA }) {
+  if (!STAGES.includes(stage)) throw new Error(`stage must be one of ${STAGES.join(', ')}`);
+  if (na && stage !== 'security') throw new Error('--na is only for the security stage');
+  if (skipped !== undefined && stage !== 'advisor')
+    throw new Error('--skipped is only for advisor');
+  if (stage === 'advisor' && !/^[0-9a-f]{7,40}$/i.test(sha ?? '')) {
+    throw new Error('advisor needs a 7-40 hex sha');
+  }
+  if (skipped !== undefined && !skipped.trim()) throw new Error('--skipped needs a reason');
+  // merge-gate's stage check is a substring test: a quoted marker in the body would count as a stage.
+  if (new RegExp(`<!--\\s*${esc(prefix)}:`, 'i').test(`${body}\n${skipped ?? ''}`))
+    throw new Error(`body or --skipped reason must not contain "<!-- ${prefix}:"`);
+  const lines = [
+    stage === 'advisor' ? `<!-- ${prefix}:advisor ${sha} -->` : `<!-- ${prefix}:${stage} -->`,
+  ];
+  if (na) lines.push(naLine);
+  if (skipped !== undefined) lines.push(`skipped: ${skipped.trim()}`);
+  if (body.trim()) lines.push(body.trimEnd());
+  else if (!na && skipped === undefined) throw new Error('a body file is required');
+  return `${lines.join('\n')}\n`;
+}
+
+// Pure: the reviewed sha must be 7-40 hex and a prefix of the PR head; returns the full head.
+export function checkSha(given, head) {
+  if (!/^[0-9a-f]{7,40}$/i.test(given ?? ''))
+    throw new Error(`--sha "${given}" is not 7-40 hex chars`);
+  if (!head.toLowerCase().startsWith(given.toLowerCase())) {
+    throw new Error(`PR head is ${head}, not ${given}: re-run the advisor on the current head`);
+  }
+  return head;
+}
+
+function parseArgs(argv) {
+  const o = { pos: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--na') o.na = true;
+    else if (a === '--body-file') o.bodyFile = argv[++i];
+    else if (a === '--sha') o.sha = argv[++i];
+    else if (a === '--skipped') o.skipped = argv[++i];
+    else o.pos.push(a);
+  }
+  return o;
+}
+
+function main(argv) {
+  const o = parseArgs(argv);
+  const [pr, stage] = o.pos;
+  if (!/^\d+$/.test(pr ?? '') || !STAGES.includes(stage)) {
+    throw new Error(
+      'usage: harness-marker <PR> <stage> [--body-file f | --na | --skipped why] [--sha s]'
+    );
+  }
+  const r = load(projectRoot({}));
+  if (r.state === 'off') {
+    console.error('harness off: no .claude/harness.json');
+    process.exit(2);
+  }
+  if (r.state === 'invalid') {
+    console.error(`harness-config: ${r.error}`);
+    process.exit(2);
+  }
+  const prefix = r.config.markerPrefix;
+  const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8' });
+  let sha;
+  if (stage === 'advisor') {
+    if (!o.sha) throw new Error('advisor needs --sha <the sha the advisor reviewed>');
+    sha = checkSha(
+      o.sha,
+      gh('pr', 'view', pr, '--json', 'headRefOid', '--jq', '.headRefOid').trim()
+    );
+  }
+  const body = o.bodyFile ? readFileSync(o.bodyFile, 'utf8') : '';
+  const text = buildBody({
+    stage,
+    body,
+    sha,
+    na: o.na,
+    skipped: o.skipped,
+    prefix,
+    naLine: r.config.mergeGate?.naLine ?? DEFAULT_NA,
+  });
+  execFileSync('gh', ['pr', 'comment', pr, '--body-file', '-'], {
+    input: text,
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+  console.info(`posted ${prefix}:${stage} on #${pr}`);
+}
+
+function selfCheck() {
+  const SHA = 'abcdef1234567890abcdef1234567890abcdef12';
+  const P = 'xy';
+  const b = (o) => buildBody({ prefix: P, ...o });
+  for (const s of ['code-review', 'security', 'qa', 'ops']) {
+    assert.equal(b({ stage: s, body: 'ok' }).split('\n')[0], `<!-- ${P}:${s} -->`);
+  }
+  assert.equal(
+    b({ stage: 'advisor', sha: SHA, body: 'fine' }).split('\n')[0],
+    `<!-- ${P}:advisor ${SHA} -->`
+  );
+  assert.equal(b({ stage: 'security', na: true }), `<!-- ${P}:security -->\n${DEFAULT_NA}\n`);
+  assert.equal(
+    b({ stage: 'security', na: true, naLine: 'n/a: other' }),
+    `<!-- ${P}:security -->\nn/a: other\n`
+  );
+  assert.equal(
+    b({ stage: 'advisor', sha: SHA, skipped: 'docs only' }),
+    `<!-- ${P}:advisor ${SHA} -->\nskipped: docs only\n`
+  );
+  assert.throws(() => b({ stage: 'qa' }), /body file/);
+  assert.throws(() => b({ stage: 'nope', body: 'x' }), /stage must/);
+  assert.throws(() => b({ stage: 'qa', na: true }), /security/);
+  assert.throws(() => b({ stage: 'qa', body: 'x', skipped: 'y' }), /advisor/);
+  assert.throws(() => b({ stage: 'advisor', body: 'x' }), /sha/);
+  assert.throws(() => b({ stage: 'advisor', sha: SHA, skipped: ' ' }), /reason/);
+  assert.equal(checkSha(SHA.slice(0, 7), SHA), SHA);
+  assert.throws(() => checkSha('b', SHA), /7-40 hex/);
+  assert.throws(() => checkSha('abcdef', SHA), /7-40 hex/);
+  assert.throws(() => checkSha('zzzzzzz', SHA), /7-40 hex/);
+  assert.throws(() => checkSha('1234567', SHA), /re-run the advisor/);
+  assert.throws(() => b({ stage: 'qa', body: `see <!-- ${P}:ops -->` }), /must not contain/);
+  assert.throws(
+    () => b({ stage: 'advisor', sha: SHA, skipped: `x <!-- ${P}:ops -->` }),
+    /must not contain/
+  );
+  assert.throws(
+    () => b({ stage: 'qa', body: `<!-- ${P.toUpperCase()}:advisor ${SHA} -->` }),
+    /must not contain/
+  );
+  // a prefix with regex metacharacters is matched literally
+  assert.doesNotThrow(() => buildBody({ prefix: 'a.b', stage: 'qa', body: '<!-- axb:ops -->' }));
+  assert.throws(
+    () => buildBody({ prefix: 'a.b', stage: 'qa', body: '<!-- a.b:ops -->' }),
+    /must not contain/
+  );
+  console.info('harness-marker self-check OK');
+}
+
+const isMain = () => {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+
+if (process.argv.includes('--self-check')) selfCheck();
+else if (isMain()) {
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    console.error(`harness-marker: ${e.message}`);
+    process.exit(1);
+  }
+}

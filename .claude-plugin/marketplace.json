@@ -1,0 +1,12 @@
+{
+  "name": "agent-harness",
+  "owner": { "name": "dgupta2003" },
+  "description": "A Claude Code agent harness: one plugin for in-session mechanism; project policy stays in each repo.",
+  "plugins": [
+    {
+      "name": "harness",
+      "source": "./plugins/harness",
+      "description": "Agents, skills and hooks for the task pipeline, code review, gates and context memory."
+    }
+  ]
+}
