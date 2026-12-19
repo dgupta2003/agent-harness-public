@@ -177,11 +177,16 @@ describe('smoke runs', () => {
 
   test('harness-config: ssh aliases and GitHub ssh-over-443 still give owner/name (#32)', () => {
     for (const url of ['ssh://git@ssh.github.com:443/o/r.git', 'ssh://git@github.com-work/o/r',
-      'git@github.com-work_2:o/r.git', 'https://GitHub.com/o/r', 'git://github.com/o/r']) {
+      'git@github.com-work_2:o/r.git', 'https://GitHub.com/o/r', 'git://github.com/o/r',
+      'https://x-access-token:ghp_a%23b@github.com/o/r.git', 'https://github.com:443/o/r', 'ssh://git@github.com:22/o/r',
+      'https://github.com/o/r.git/']) {
       const dir = project({ config: { prefix: 'p', trunk: 't' } });
       execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
       assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), 'o/r', url);
     }
+    const dotted = project({ config: { prefix: 'p', trunk: 't' } });
+    execFileSync('git', ['-C', dotted, 'remote', 'add', 'origin', 'git@github.com:o.x/r-y_z.git']);
+    assert.equal(run('harness-config', ['get', 'repo'], dotted).stdout.trim(), 'o.x/r-y_z');
   });
 
   test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#32)', () => {
@@ -189,7 +194,9 @@ describe('smoke runs', () => {
       'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git',
       'https://github.com-evil.com/o/r', 'https://github.com-work/o/r', 'ssh://git@github.com-x.evil.com/o/r',
       'git@github.com-x.evil.com:o/r', 'git@github.com:o/r/extra', 'https://evil.com#@github.com/o/r',
-      'https://evil.com?@github.com/o/r', 'git@github.com:o/..', 'git@github.com:./.']) {
+      'https://evil.com?@github.com/o/r', 'git@github.com:o/..', 'git@github.com:./.',
+      'https://evil.com\\@github.com/o/r', 'https://github.com/o/r;x', 'git@github.com:o/r@x',
+      'https://github.com/o/r%0a', 'https://evil.com;@github.com/o/r']) {
       const dir = project({ config: { prefix: 'p', trunk: 't' } });
       execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
       assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), '', url);
