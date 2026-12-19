@@ -62,6 +62,8 @@ function repoFromGit(root) {
 // digits, `_`, `-`; no dots, so `github.com-evil.com` is not one). Any other host, or a path that is
 // not exactly owner/name, gives '' and the merge gate fails closed: set `repo` explicitly instead.
 export function repoFromUrl(url) {
+  // `#`, `?` or whitespace can hide the real host behind a fake userinfo (`https://evil.com#@github.com/o/r`).
+  if (/[#?\s]/.test(url)) return '';
   const web = url.match(/^(?:https?|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/);
   const ssh =
     url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/) ||
@@ -70,7 +72,8 @@ export function repoFromUrl(url) {
     ? /^github\.com$/i.test(web[1])
     : ssh && /^(?:ssh\.)?github\.com$|^github\.com-[\w-]+$/i.test(ssh[1]);
   const path = (web || ssh)?.[2];
-  return (ok && path.match(/^([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]) || '';
+  const repo = ok && path.match(/^([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
+  return repo && !repo.split('/').some((p) => /^\.+$/.test(p)) ? repo : '';
 }
 
 // `*.since` cutoffs are compared as strings against `YYYY-MM-DD-` file names, so a non-date would
@@ -184,6 +187,7 @@ function selfCheck() {
   assert(repoFromUrl('git@github.com:o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r/') === 'o/r', 'GitHub origins');
   assert(repoFromUrl('https://evil.com/o/r') === '' && repoFromUrl('git@github.com.evil.com:o/r') === '', 'other hosts give empty');
   assert(repoFromUrl('https://github.com-evil.com/o/r') === '' && repoFromUrl('git@github.com-x.evil.com:o/r') === '', 'no dotted aliases, no aliases over https');
+  assert(repoFromUrl('https://evil.com#@github.com/o/r') === '' && repoFromUrl('git@github.com:o/..') === '', 'no #/? host tricks, no dot names');
   assert(repoFromUrl('ssh://git@ssh.github.com:443/o/r.git') === 'o/r' && repoFromUrl('git@github.com-work:o/r') === 'o/r', 'ssh 443 and aliases');
   assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
   assert(badConfig({ advisor: { since: 'never' } }).startsWith('advisor.since') && badConfig({ benchmark: { since: 1 } }), 'non-dates fail');
