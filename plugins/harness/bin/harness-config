@@ -56,23 +56,23 @@ function repoFromGit(root) {
   }
 }
 
-// `owner/name` from a GitHub origin (#32). A URL with an https/http/git scheme names a real DNS host,
-// so it must be exactly github.com. An ssh origin (`ssh://` or scp-like `user@host:`) may also use
-// ssh.github.com (ssh over port 443) or an ~/.ssh/config alias named `github.com-<word>` (letters,
-// digits, `_`, `-`; no dots, so `github.com-evil.com` is not one). Any other host, or a path that is
-// not exactly owner/name, gives '' and the merge gate fails closed: set `repo` explicitly instead.
+// `owner/name` from a GitHub origin (#32). An allow-list grammar, not a deny-list: every part must
+// match or the result is '' and the merge gate fails closed (set `repo` explicitly instead).
+//   user  optional `name@` or `name:token@`: word chars, `.`, `~`, `-` (and `%` in the token)
+//   host  http(s)/git URLs (a real DNS host): exactly github.com. ssh origins (`ssh://` or scp-like
+//         `user@host:`): also ssh.github.com (ssh over port 443) or an ~/.ssh/config alias named
+//         `github.com-<word>` (word chars and `-`; no dots, so `github.com-evil.com` is not one).
+//   path  exactly owner/name of `[\w.-]`, neither dot-only, optional `.git` and trailing `/`.
+const USER = '(?:[\\w.~-]+(?::[\\w.~%-]*)?@)?';
+const NAME = '([\\w.-]+\\/[\\w.-]+?)(?:\\.git)?\\/?';
+const SSH_HOST = '(?:(?:ssh\\.)?github\\.com|github\\.com-[\\w-]+)';
+const ORIGIN = [
+  new RegExp(`^(?:https?|git):\\/\\/${USER}github\\.com(?::\\d+)?\\/${NAME}$`, 'i'),
+  new RegExp(`^ssh:\\/\\/${USER}${SSH_HOST}(?::\\d+)?\\/${NAME}$`, 'i'),
+  new RegExp(`^${USER}${SSH_HOST}:${NAME}$`, 'i'),
+];
 export function repoFromUrl(url) {
-  // `#`, `?` or whitespace can hide the real host behind a fake userinfo (`https://evil.com#@github.com/o/r`).
-  if (/[#?\s]/.test(url)) return '';
-  const web = url.match(/^(?:https?|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/);
-  const ssh =
-    url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/) ||
-    url.match(/^(?:[^@/]+@)?([^/:]+):(?!\/)(.+)$/);
-  const ok = web
-    ? /^github\.com$/i.test(web[1])
-    : ssh && /^(?:ssh\.)?github\.com$|^github\.com-[\w-]+$/i.test(ssh[1]);
-  const path = (web || ssh)?.[2];
-  const repo = ok && path.match(/^([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
+  const repo = ORIGIN.map((re) => url.match(re)?.[1]).find(Boolean);
   return repo && !repo.split('/').some((p) => /^\.+$/.test(p)) ? repo : '';
 }
 
@@ -187,7 +187,8 @@ function selfCheck() {
   assert(repoFromUrl('git@github.com:o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r/') === 'o/r', 'GitHub origins');
   assert(repoFromUrl('https://evil.com/o/r') === '' && repoFromUrl('git@github.com.evil.com:o/r') === '', 'other hosts give empty');
   assert(repoFromUrl('https://github.com-evil.com/o/r') === '' && repoFromUrl('git@github.com-x.evil.com:o/r') === '', 'no dotted aliases, no aliases over https');
-  assert(repoFromUrl('https://evil.com#@github.com/o/r') === '' && repoFromUrl('git@github.com:o/..') === '', 'no #/? host tricks, no dot names');
+  assert(repoFromUrl('https://evil.com#@github.com/o/r') === '' && repoFromUrl('https://evil.com\\@github.com/o/r') === '' && repoFromUrl('git@github.com:o/..') === '', 'no userinfo host tricks, no dot names');
+  assert(repoFromUrl('https://x-access-token:ghp_a%23b@github.com/o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r;x') === '', 'token passwords; junk names');
   assert(repoFromUrl('ssh://git@ssh.github.com:443/o/r.git') === 'o/r' && repoFromUrl('git@github.com-work:o/r') === 'o/r', 'ssh 443 and aliases');
   assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
   assert(badConfig({ advisor: { since: 'never' } }).startsWith('advisor.since') && badConfig({ benchmark: { since: 1 } }), 'non-dates fail');
