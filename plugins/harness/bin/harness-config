@@ -58,22 +58,24 @@ function repoFromGit(root) {
 
 // `owner/name` from a GitHub origin (#32). An allow-list grammar, not a deny-list: every part must
 // match or the result is '' and the merge gate fails closed (set `repo` explicitly instead).
-//   user  optional `name@` or `name:token@`: word chars, `.`, `~`, `-` (and `%` in the token)
+//   user  optional `name@` (word chars, `.`, `~`, `-`); URL forms may add `:token` (also `%`). Never in the
+//         scp-like form: git splits `evil:x@github.com:o/r` at the first colon, so `evil` is the host.
 //   host  http(s)/git URLs (a real DNS host): exactly github.com. ssh origins (`ssh://` or scp-like
 //         `user@host:`): also ssh.github.com (ssh over port 443) or an ~/.ssh/config alias named
 //         `github.com-<word>` (word chars and `-`; no dots, so `github.com-evil.com` is not one).
-//   path  exactly owner/name of `[\w.-]`, neither dot-only, optional `.git` and trailing `/`.
+//   path  exactly owner/name of `[\w.-]`, neither dot-only nor `.git`, optional `.git` and trailing `/`.
 const USER = '(?:[\\w.~-]+(?::[\\w.~%-]*)?@)?';
+const SCP_USER = '(?:[\\w.~-]+@)?';
 const NAME = '([\\w.-]+\\/[\\w.-]+?)(?:\\.git)?\\/?';
 const SSH_HOST = '(?:(?:ssh\\.)?github\\.com|github\\.com-[\\w-]+)';
 const ORIGIN = [
   new RegExp(`^(?:https?|git):\\/\\/${USER}github\\.com(?::\\d+)?\\/${NAME}$`, 'i'),
   new RegExp(`^ssh:\\/\\/${USER}${SSH_HOST}(?::\\d+)?\\/${NAME}$`, 'i'),
-  new RegExp(`^${USER}${SSH_HOST}:${NAME}$`, 'i'),
+  new RegExp(`^${SCP_USER}${SSH_HOST}:${NAME}$`, 'i'),
 ];
 export function repoFromUrl(url) {
   const repo = ORIGIN.map((re) => url.match(re)?.[1]).find(Boolean);
-  return repo && !repo.split('/').some((p) => /^\.+$/.test(p)) ? repo : '';
+  return repo && !repo.split('/').some((p) => /^(?:\.+|\.git)$/i.test(p)) ? repo : '';
 }
 
 // `*.since` cutoffs are compared as strings against `YYYY-MM-DD-` file names, so a non-date would
@@ -188,6 +190,7 @@ function selfCheck() {
   assert(repoFromUrl('https://evil.com/o/r') === '' && repoFromUrl('git@github.com.evil.com:o/r') === '', 'other hosts give empty');
   assert(repoFromUrl('https://github.com-evil.com/o/r') === '' && repoFromUrl('git@github.com-x.evil.com:o/r') === '', 'no dotted aliases, no aliases over https');
   assert(repoFromUrl('https://evil.com#@github.com/o/r') === '' && repoFromUrl('https://evil.com\\@github.com/o/r') === '' && repoFromUrl('git@github.com:o/..') === '', 'no userinfo host tricks, no dot names');
+  assert(repoFromUrl('evil:x@github.com:o/r') === '' && repoFromUrl('git@github.com:o/.git') === '', 'no password in scp form; no .git name');
   assert(repoFromUrl('https://x-access-token:ghp_a%23b@github.com/o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r;x') === '', 'token passwords; junk names');
   assert(repoFromUrl('ssh://git@ssh.github.com:443/o/r.git') === 'o/r' && repoFromUrl('git@github.com-work:o/r') === 'o/r', 'ssh 443 and aliases');
   assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
