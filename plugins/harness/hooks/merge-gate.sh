@@ -5,7 +5,7 @@
 # `<!-- <markerPrefix>:advisor <sha> -->` (optionally `--> skipped: <why>`) whose sha is a 7+ char
 # prefix of the PR head (D2). On a PR touching the risk-path list (config `riskPaths`), a security
 # marker with the line `mergeGate.naLine` and a skipped advisor marker do not count.
-# The orchestrator posts these (see the task skill). Only gates the agent —
+# The orchestrator posts these (see the task skill); only OWNER/MEMBER/COLLABORATOR comments count. Only gates the agent —
 # a human merging in the GitHub UI is unaffected. Fails CLOSED if the PR, its files or the
 # risk-path list can't be read; a PR with no files counts as risk-path.
 # Config (.claude/harness.json via bin/harness-config): absent => off (exit 0); invalid => block any
@@ -21,7 +21,7 @@ set -uo pipefail
 # `cat > "$F" <<`, `cat > docs/source/x <<` and `git add . && … <<` stay data. The delimiter is a
 # whole word (`<<E-OF` is not `E`). An opener inside quotes (`-m "$(cat <<EOF`) is never
 # stripped. If in doubt, nothing is stripped.
-# Prints "MERGE <n>" (empty n => current branch's PR) or "BAD <why>".
+# Prints "MERGE <n>" or "BAD <why>" (no PR number, cd/pushd/GIT_DIR, -R, GH_REPO: all refused).
 # Also caught: a path-prefixed gh (/opt/homebrew/bin/gh), backslash-newline continuations, quoted
 # subcommand tokens (gh pr "merge"), and `gh api` merges (pulls/<n>/merge, mergePullRequest).
 # ponytail: guards against a forgotten stage, not deliberate evasion — indirection such as
@@ -102,13 +102,18 @@ if hits[0].group(1) or hits[0].group(2): print("BAD -R/--repo"); sys.exit(0)
 # read the local repo PR while the merge lands elsewhere. Fail closed: the name anywhere in a merging
 # command (quoted, via env, or exported earlier in it) is refused.
 if re.search(r"GH_(?:REPO|HOST|CONFIG_DIR)", text): print("BAD GH_REPO/GH_HOST/GH_CONFIG_DIR"); sys.exit(0)
+# A directory or git-dir change in the same command makes gh merge a PR of another checkout while the
+# gate reads this one (security review 2026-12-19): refused, like -R. Run the merge on its own.
+if re.search(r"(?:^|[;&|(!\s\x27\"\\`])(?:cd|pushd|popd)(?=\s|$|[;&|)])|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree", text):
+    print("BAD cd/pushd/GIT_DIR in a merging command (run gh pr merge <N> on its own)"); sys.exit(0)
 toks = re.split(r"[;&|\n]", text[hits[0].end():], 1)[0].split()
 sel = None
 for t in toks:
     if t in ("-R", "--repo") or t.startswith("--repo=") or (t.startswith("-R") and not t.startswith("--")):
         print("BAD -R/--repo"); sys.exit(0)
     if sel is None and not t.startswith("-"): sel = t
-if sel is None: print("MERGE"); sys.exit(0)
+# The current-branch form is refused: which PR it merges depends on the checkout, not on the command.
+if sel is None: print("BAD no PR number (current-branch form)"); sys.exit(0)
 sel = sel.rstrip("\x27\")}")  # closing an enclosing bash -c "…" / ( … ) / { …; }
 repo = os.environ.get("REPO", "").lower()
 u = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)/?", sel)
@@ -132,7 +137,11 @@ case "$hit" in
 esac
 sel=${hit#MERGE}; sel=${sel# }
 
-json=$(gh pr view $sel --json number,comments,headRefOid 2>/dev/null) \
+# gh merges in the shell's cwd (the payload `cwd`, which an earlier `cd` may have moved): read the PR there.
+pcwd=$(printf '%s' "$raw" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
+if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."; fi
+
+json=$(gh pr view "$sel" --json number,comments,headRefOid 2>/dev/null) \
   || block "could not read the PR (${sel:-current branch}) — merge-gate fails closed. If this is text, not a merge, put it in a file: git commit -F / gh … --body-file."
 
 num=$(printf '%s' "$json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["number"])') \
@@ -157,7 +166,10 @@ fi
 missing=$(printf '%s' "$json" | MONEY_RC="$money_rc" PR_HEAD="$head" MP="$HC_markerPrefix" \
   STAGES="$HC_mergeGate_stages" NA="$HC_mergeGate_naLine" python3 -c '
 import sys, json, os, re
-bodies = [c.get("body") or "" for c in json.load(sys.stdin).get("comments", [])]
+# Markers count only from people with write access (security review 2026-12-19): on a public repo
+# anyone can comment, so a marker from a NONE/CONTRIBUTOR author is ignored.
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+bodies = [c.get("body") or "" for c in json.load(sys.stdin).get("comments", []) if c.get("authorAssociation") in TRUSTED]
 money, head = os.environ["MONEY_RC"] == "0", os.environ["PR_HEAD"].lower()
 NA, MP = os.environ["NA"], os.environ["MP"]
 out = []

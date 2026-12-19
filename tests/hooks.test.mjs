@@ -98,7 +98,7 @@ before(() => {
     'gh',
     [
       'case "$1 $2" in',
-      '  "pr view") [ -n "${FAKE_PR_FAIL:-}" ] && exit 1; printf \'%s\' "$FAKE_PR_JSON" ;;',
+      '  "pr view") [ -n "${FAKE_PR_FAIL:-}" ] && exit 1; [ -n "${FAKE_PR_DIR:-}" ] && [ "$(pwd -P)" != "$(cd "$FAKE_PR_DIR" && pwd -P)" ] && exit 1; printf \'%s\' "$FAKE_PR_JSON" ;;',
       '  "api "*) [ -n "$FAKE_FILES" ] && printf \'%s\\n\' "$FAKE_FILES"; exit 0 ;;',
       'esac',
     ].join('\n')
@@ -283,6 +283,66 @@ describe('security review fixes', () => {
       const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
       assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
     }
+  });
+});
+
+describe('gate hardening before public release (security review 2026-12-19)', () => {
+  const M = 'gh pr ' + 'merge';
+  it('merge-gate: a command that changes directory or git dir before merging is refused', async () => {
+    for (const cmd of [`cd ../other && ${M} 5`, `pushd /x; ${M} 5`, `cd /x; ${M} 5 --squash`,
+      `GIT_DIR=/x/.git ${M} 5`, `git --git-dir=/x/.git status && ${M} 5`, `(cd /x && ${M} 5)`]) {
+      const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+    }
+    assert.equal((await gate(`${M} 5`, { comments: [...FOUR, ADVISOR] })).status, 0);
+  });
+  it('merge-gate: the current-branch form (no PR number) is refused', async () => {
+    for (const cmd of [M, `${M} --squash`, `git switch feature && ${M} --squash`]) {
+      const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+      assert.match(r.stderr, /PR number/);
+    }
+  });
+  it('merge-gate: markers count only from OWNER / MEMBER / COLLABORATOR comments', async () => {
+    for (const assoc of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', undefined]) {
+      const r = await gate(MERGE, { comments: [...FOUR, ADVISOR], assoc: assoc ?? '' });
+      assert.deepEqual({ assoc, status: r.status }, { assoc, status: 2 });
+    }
+    for (const assoc of ['OWNER', 'MEMBER', 'COLLABORATOR'])
+      assert.equal((await gate(MERGE, { comments: [...FOUR, ADVISOR], assoc })).status, 0, assoc);
+  });
+  it('guard-write: blocks every .claude/settings*.json, the risk list, steer files and .githooks/*', async () => {
+    for (const rel of ['.claude/settings.local.json', 'pkg/.claude/settings.local.json', '.claude/money-paths',
+      '.claude/steer-risk.md', '.claude/steer-strict.md', '.githooks/pre-push']) {
+      const r = await steer(rel);
+      assert.deepEqual({ rel, status: r.status }, { rel, status: 2 });
+      assert.match(r.stderr, /by hand/);
+    }
+    assert.equal((await steer('docs/settings.json')).status, 0);
+  });
+});
+
+describe('gate hardening, round 2 (security review 2026-12-19)', () => {
+  const M = 'gh pr ' + 'merge';
+  it('merge-gate: cd hidden behind a quote or backslash is refused', async () => {
+    for (const cmd of [`bash -c "cd /x && ${M} 5"`, `sh -c 'cd /x; ${M} 5'`, `\\cd /x && ${M} 5`]) {
+      const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+    }
+  });
+  it('merge-gate: reads the PR from the shell cwd in the payload (where gh will merge)', async () => {
+    const other = mkdtempSync(join(tmp, 'elsewhere-'));
+    const ok = { comments: [...FOUR, ADVISOR], prDir: ROOT };
+    assert.equal((await gate(`${M} 5`, { ...ok, cwd: ROOT })).status, 0);
+    assert.equal((await gate(`${M} 5`, { ...ok, cwd: other })).status, 2, 'gh ran outside the payload cwd');
+  });
+  it('guard-write: case variants and .git/ internals are blocked too', async () => {
+    for (const rel of ['.Claude/Settings.local.json', '.CLAUDE/harness.JSON', '.GitHooks/pre-push',
+      '.claude/Money-Paths', '.ENV', '.git/config', '.git/hooks/pre-push', 'sub/.git/hooks/post-merge']) {
+      const r = await steer(rel);
+      assert.deepEqual({ rel, status: r.status }, { rel, status: 2 });
+    }
+    assert.equal((await steer('docs/git-notes.md')).status, 0);
   });
 });
 
@@ -477,12 +537,13 @@ function gate(command, o = {}) {
     number: 5,
     headRefOid: o.head ?? HEAD,
     files: files.slice(0, 100).map((path) => ({ path })),
-    comments: (o.comments ?? []).map((body) => ({ body })),
+    comments: (o.comments ?? []).map((body) => ({ body, authorAssociation: o.assoc ?? 'OWNER' })),
   });
   return bash([HOOK('merge-gate.sh')], {
     root: o.root ?? ROOT,
-    input: JSON.stringify({ tool_input: { command } }),
+    input: JSON.stringify({ tool_input: { command }, ...(o.cwd ? { cwd: o.cwd } : {}) }),
     env: {
+      ...(o.prDir ? { FAKE_PR_DIR: o.prDir } : {}),
       PATH: o.path ?? `${tmp}:${process.env.PATH}`,
       FAKE_PR_JSON: prJson,
       FAKE_FILES: files.join('\n'),

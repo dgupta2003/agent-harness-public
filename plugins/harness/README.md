@@ -31,7 +31,7 @@ Keys (required: `prefix`, `trunk`):
 | `mergeGate.enabled` | `false` | turn the merge gate on |
 | `mergeGate.stages` | `code-review security qa ops` | markers required before `gh pr merge` |
 | `mergeGate.naLine` | `n/a: no money/auth/rules path` | security skip line that does not count on risk PRs |
-| `guardWrite.block` | `[]` | extra globs never written (always blocked: `.env*`, `.claude/settings.json`) |
+| `guardWrite.block` | `[]` | extra globs never written (always blocked: `.env*`, `.claude/harness.json`, `.claude/settings*.json`, `.githooks/*`, `.git/*`, the `riskPaths` file and the steer files, any letter case) |
 | `guardWrite.steer.risk` / `.strict` | none | files whose text is injected when editing a risk / strict-only path |
 | `retro.paths` | `src/` | paths whose change triggers the retro nudge |
 | `staleWatch` | `.claude` | pathspecs compared with `origin/<trunk>` for the HARNESS STALE banner |

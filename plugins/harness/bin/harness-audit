@@ -352,7 +352,7 @@ function audit() {
       'guard-write blocks .env + settings.json + configured globs',
       'Guardrails',
       /\.env/.test(hook('guard-write.sh')) &&
-        /settings\.json/.test(hook('guard-write.sh')) &&
+        /settings\*?\.json/.test(hook('guard-write.sh')) &&
         /guardWrite/.test(hook('guard-write.sh')),
       'guard-write.sh must hard-block .env*, .claude/settings.json, and the guardWrite.block globs from harness.json',
     ],

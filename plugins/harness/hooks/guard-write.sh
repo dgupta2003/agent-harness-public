@@ -2,8 +2,8 @@
 # PreToolUse hook on Edit|Write.
 #
 # Two jobs:
-#   1. BLOCK (exit 2) writes to secrets, to the harness's own permission file and to the
-#      project's `guardWrite.block` globs.
+#   1. BLOCK (exit 2, any letter case) writes to secrets, .git/*, .claude/harness.json, .claude/settings*.json, .githooks/*,
+#      the risk-path list, the steer files and the project's `guardWrite.block` globs.
 #   2. STEER (additionalContext) writes to risk-path files by restating the invariants
 #      a fresh subagent would otherwise have to re-derive from scratch. The text comes from the
 #      project: files named by `guardWrite.steer.risk` / `guardWrite.steer.strict`.
@@ -53,6 +53,8 @@ lexical_root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null 
 lexical_rel="${lexical_path#"$lexical_root"/}"
 
 # --- 1. Hard blocks -----------------------------------------------------------------
+# Case-insensitive (macOS/Windows filesystems): `.Claude/Settings.json` is the same file.
+shopt -s nocasematch
 for cand in "$file_path" "$lexical_path"; do
 case "$cand" in
   *.env|*.env.*)
@@ -63,11 +65,28 @@ case "$cand" in
     echo "BLOCKED: .claude/harness.json is the harness's policy switchboard (merge gate, write blocks, steering). Ask the user to change it by hand." >&2
     exit 2
     ;;
-  */.claude/settings.json|.claude/settings.json)
-    echo "BLOCKED: .claude/settings.json is the harness's own permission file. A self-modifying harness cannot be reviewed. Ask the user to change it by hand." >&2
+  */.claude/settings*.json|.claude/settings*.json)
+    echo "BLOCKED: $cand is a Claude Code permission file (.claude/settings*.json). A self-modifying harness cannot be reviewed. Ask the user to change it by hand." >&2
+    exit 2
+    ;;
+  */.git/*|.git/*)
+    echo "BLOCKED: $cand is inside .git (config, hooks). Ask the user to change it by hand." >&2
+    exit 2
+    ;;
+  */.githooks/*|.githooks/*)
+    echo "BLOCKED: $cand is a git hook (the project's pre-push gate). Ask the user to change it by hand." >&2
     exit 2
     ;;
 esac
+done
+# The risk-path list and steer files decide what gets the stronger gate: an agent must not widen its own
+# exemption (security review 2026-12-19).
+for f in "$HC_riskPaths" "$HC_guardWrite_steer_risk" "$HC_guardWrite_steer_strict"; do
+  [ -n "$f" ] || continue
+  if [[ "$rel" == "$f" || "$lexical_rel" == "$f" ]]; then
+    echo "BLOCKED: $f is harness policy (risk-path list or steer file in .claude/harness.json). Ask the user to change it by hand." >&2
+    exit 2
+  fi
 done
 # ponytail: globs are space-separated in the config read, so a glob cannot contain a space.
 set -f
