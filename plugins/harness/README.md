@@ -22,7 +22,7 @@ Keys (required: `prefix`, `trunk`):
 | `name` | prefix | display name in banners |
 | `trunk` | — | integration branch PRs target (`staging`) |
 | `prod` | `main` | production branch |
-| `repo` | from `git remote origin` (GitHub only: an http(s)/git URL must be `github.com`; an ssh origin may also use `ssh.github.com` or an ssh alias `github.com-<word>`, no dots; owner/name of `[\w.-]`; anything else gives empty) | `owner/name`; the merge gate refuses a merge when `gh repo view` resolves another repo, or when this is empty. Other hosts or aliases set it explicitly |
+| `repo` | from `git remote origin` (GitHub only: an http(s)/git URL must be `github.com`; an ssh origin may also use `ssh.github.com` or an ssh alias `github.com-<word>`, no dots, trusted by name; owner/name of `[\w.-]`; no `%`; anything else gives empty) | `owner/name`; the merge gate refuses a merge when `gh repo view` resolves another repo, or when this is empty. Other hosts or aliases set it explicitly |
 | `riskPaths` | `.claude/risk-paths` | glob list file; format below |
 | `markerPrefix` | prefix | PR stage markers are `<!-- <markerPrefix>:<stage> -->` |
 | `contextSource` / `contextDir` | `.context.md` / `.claude/context` | context log and generated fragments |
