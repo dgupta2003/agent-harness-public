@@ -69,8 +69,8 @@ case "$cand" in
     echo "BLOCKED: $cand is a Claude Code permission file (.claude/settings*.json). A self-modifying harness cannot be reviewed. Ask the user to change it by hand." >&2
     exit 2
     ;;
-  */.git/*|.git/*)
-    echo "BLOCKED: $cand is inside .git (config, hooks). Ask the user to change it by hand." >&2
+  */.git|.git|*/.git/*|.git/*|*/.gitmodules|.gitmodules)
+    echo "BLOCKED: $cand is git metadata (.git, its config and hooks, .gitmodules). Ask the user to change it by hand." >&2
     exit 2
     ;;
   */.githooks/*|.githooks/*)

@@ -325,7 +325,8 @@ describe('gate hardening before public release (security review 2026-12-19)', ()
 describe('gate hardening, round 2 (security review 2026-12-19)', () => {
   const M = 'gh pr ' + 'merge';
   it('merge-gate: cd hidden behind a quote or backslash is refused', async () => {
-    for (const cmd of [`bash -c "cd /x && ${M} 5"`, `sh -c 'cd /x; ${M} 5'`, `\\cd /x && ${M} 5`]) {
+    for (const cmd of [`bash -c "cd /x && ${M} 5"`, `sh -c 'cd /x; ${M} 5'`, `\\cd /x && ${M} 5`,
+      `"cd" /x && ${M} 5`, `c\\d /x && ${M} 5`, `env -C /x gh pr merge 5`, `env --chdir=/x gh pr merge 5`]) {
       const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
       assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
     }
@@ -336,9 +337,27 @@ describe('gate hardening, round 2 (security review 2026-12-19)', () => {
     assert.equal((await gate(`${M} 5`, { ...ok, cwd: ROOT })).status, 0);
     assert.equal((await gate(`${M} 5`, { ...ok, cwd: other })).status, 2, 'gh ran outside the payload cwd');
   });
+  it('merge-gate: the merge must be a bare `gh pr merge <N> [flags]` command', async () => {
+    for (const cmd of [`FOO=1 ${M} 5`, `sudo -D /x ${M} 5`, `nice ${M} 5`, `git -c a=b status; ${M} 5`,
+      `GIT_CONFIG_COUNT=1 ${M} 5`, `true && ${M} 5`, `${M} 5 && echo done`]) {
+      const r = await gate(cmd, { comments: [...FOUR, ADVISOR] });
+      assert.deepEqual({ cmd, status: r.status }, { cmd, status: 2 });
+    }
+    for (const cmd of [`${M} 5 --squash --delete-branch`, `  ${M} 5  `])
+      assert.equal((await gate(cmd, { comments: [...FOUR, ADVISOR] })).status, 0, cmd);
+  });
+  it('merge-gate: a shell cwd in another repo than the configured one is refused', async () => {
+    const other = mkdtempSync(join(tmp, 'otherrepo-'));
+    spawnSync('git', ['init', '-q'], { cwd: other });
+    spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/o/other.git'], { cwd: other });
+    const r = await gate(`${M} 5`, { comments: [...FOUR, ADVISOR], cwd: other });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /o\/other/);
+  });
   it('guard-write: case variants and .git/ internals are blocked too', async () => {
     for (const rel of ['.Claude/Settings.local.json', '.CLAUDE/harness.JSON', '.GitHooks/pre-push',
-      '.claude/Money-Paths', '.ENV', '.git/config', '.git/hooks/pre-push', 'sub/.git/hooks/post-merge']) {
+      '.claude/Money-Paths', '.ENV', '.git/config', '.git/hooks/pre-push', 'sub/.git/hooks/post-merge',
+      '.git', 'sub/.git', '.gitmodules']) {
       const r = await steer(rel);
       assert.deepEqual({ rel, status: r.status }, { rel, status: 2 });
     }

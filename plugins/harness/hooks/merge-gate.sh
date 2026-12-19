@@ -54,7 +54,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 2
 fi
 hit=$(printf '%s' "$raw" | REPO="$HC_repo" python3 -c '
-import sys, json, re, os
+import sys, json, re, os, shlex
 try: cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
 except Exception: sys.exit(0)
 if not isinstance(cmd, str): sys.exit(0)
@@ -104,7 +104,9 @@ if hits[0].group(1) or hits[0].group(2): print("BAD -R/--repo"); sys.exit(0)
 if re.search(r"GH_(?:REPO|HOST|CONFIG_DIR)", text): print("BAD GH_REPO/GH_HOST/GH_CONFIG_DIR"); sys.exit(0)
 # A directory or git-dir change in the same command makes gh merge a PR of another checkout while the
 # gate reads this one (security review 2026-12-19): refused, like -R. Run the merge on its own.
-if re.search(r"(?:^|[;&|(!\s\x27\"\\`])(?:cd|pushd|popd)(?=\s|$|[;&|)])|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree", text):
+# Quotes and backslashes are dropped first, so `"cd"`, `c\d` and `bash -c "cd …"` match too; `env -C` / `--chdir` also move.
+bare = re.sub(r"[\x27\"\\]", "", text)
+if re.search(r"(?:^|[;&|(!\s`])(?:cd|pushd|popd)(?=\s|$|[;&|)])|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree|--chdir|\benv\s+(?:\S+\s+)*-\w*C", bare):
     print("BAD cd/pushd/GIT_DIR in a merging command (run gh pr merge <N> on its own)"); sys.exit(0)
 toks = re.split(r"[;&|\n]", text[hits[0].end():], 1)[0].split()
 sel = None
@@ -117,6 +119,17 @@ if sel is None: print("BAD no PR number (current-branch form)"); sys.exit(0)
 sel = sel.rstrip("\x27\")}")  # closing an enclosing bash -c "…" / ( … ) / { …; }
 repo = os.environ.get("REPO", "").lower()
 u = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)/?", sel)
+# A merge runs alone: `[/abs/path/]gh pr merge <N> [flags]` and nothing else (security review 2026-12-19).
+# Any wrapper, assignment or second command could move the merge to another repo or config than the
+# one this gate reads; listing those one by one never ends, so the whole line must be the merge.
+# shlex keeps quoted flag values (`--subject "fix(x): y (#5)"`) whole and splits `;`/`&&`/`|`/`(` into tokens.
+try:
+    lx = shlex.shlex(text.strip(), posix=True, punctuation_chars=True); lx.whitespace_split = True; tk = list(lx)
+except ValueError: tk = []
+alone = ("\n" not in text.strip() and len(tk) >= 4 and re.fullmatch(r"(?:/[\w./-]*/)?gh", tk[0])
+         and tk[1:3] == ["pr", "merge"] and not any(re.fullmatch(r"[;&|()<>]+", t) for t in tk))
+if (re.fullmatch(r"\d+", sel) or u) and not alone:
+    print("BAD the merge must be its own command (gh pr merge <N> [flags], no prefix, no other command)"); sys.exit(0)
 if re.fullmatch(r"\d+", sel): print("MERGE", sel)
 elif u and repo and u.group(1).lower() == repo: print("MERGE", u.group(2))
 elif re.search(r"[^\w./:#-]", sel): print("TEXT " + (re.sub(r"[^\w./:#-]", "", sel)[:40] or "?"))  # backtick/quote in it: text (#13)
@@ -139,7 +152,14 @@ sel=${hit#MERGE}; sel=${sel# }
 
 # gh merges in the shell's cwd (the payload `cwd`, which an earlier `cd` may have moved): read the PR there.
 pcwd=$(printf '%s' "$raw" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
-if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."; fi
+if [ -n "$pcwd" ]; then
+  cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."
+  # gh merges in this checkout's repo: it must be the configured one, or the gate reads the wrong PR.
+  here_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
+  if [ -n "$HC_repo" ] && [ "$(printf %s "$here_repo" | tr A-Z a-z)" != "$(printf %s "$HC_repo" | tr A-Z a-z)" ]; then
+    block "the shell's cwd ($pcwd) is in ${here_repo:-no GitHub repo}, not $HC_repo — merge-gate fails closed. cd back to the project, then gh pr merge <N>."
+  fi
+fi
 
 json=$(gh pr view "$sel" --json number,comments,headRefOid 2>/dev/null) \
   || block "could not read the PR (${sel:-current branch}) — merge-gate fails closed. If this is text, not a merge, put it in a file: git commit -F / gh … --body-file."

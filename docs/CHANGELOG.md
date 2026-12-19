@@ -2,11 +2,13 @@
 
 ## 0.5.6 — 2026-12-19
 Gate hardening.
-- `merge-gate`: a merging command that also runs `cd`/`pushd`/`popd` (even behind a quote, as in `bash -c "cd …"`)
+- `merge-gate`: a merging command that also runs `cd`/`pushd`/`popd` (even quoted or escaped, as in `bash -c "cd …"` or `"cd"`), `env -C`/`--chdir`,
   or sets `GIT_DIR`/`GIT_WORK_TREE`/`--git-dir`/`--work-tree` is refused, and so is `gh pr merge` with no PR number.
   The PR is read from the shell's cwd in the hook payload, where gh merges.
+- `merge-gate`: the merge must be its own command, `gh pr merge <N> [flags]` with no prefix and nothing around it;
+  a shell cwd in a different GitHub repo than the configured `repo` is refused.
 - `merge-gate`: markers count only from comments by OWNER, MEMBER or COLLABORATOR authors.
-- `guard-write`: also hard-blocks `.claude/settings*.json`, `.githooks/*`, `.git/*`, the `riskPaths` file and the
+- `guard-write`: also hard-blocks `.claude/settings*.json`, `.githooks/*`, `.git`, `.git/*`, `.gitmodules`, the `riskPaths` file and the
   steer files; every hard block ignores letter case.
 
 ## 0.5.5 — 2026-12-18
