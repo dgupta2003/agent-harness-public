@@ -175,7 +175,7 @@ describe('smoke runs', () => {
     }
   });
 
-  test('harness-config: ssh aliases and GitHub ssh-over-443 still give owner/name (#32)', () => {
+  test('harness-config: ssh aliases and GitHub ssh-over-443 still give owner/name (#3)', () => {
     for (const url of ['ssh://git@ssh.github.com:443/o/r.git', 'ssh://git@github.com-work/o/r',
       'git@github.com-work_2:o/r.git', 'https://GitHub.com/o/r', 'git://github.com/o/r',
       'https://x-access-token:ghp_ab_1@github.com/o/r.git', 'https://github.com:443/o/r', 'ssh://git@github.com:22/o/r',
@@ -192,7 +192,7 @@ describe('smoke runs', () => {
     assert.equal(run('harness-config', ['get', 'repo'], dotgithub).stdout.trim(), 'o/.github');
   });
 
-  test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#32)', () => {
+  test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#3)', () => {
     for (const url of ['https://evil.com/o/r.git', 'git@gitlab.com:o/r.git', 'ssh://git@evil.example/o/r',
       'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git',
       'https://github.com-evil.com/o/r', 'https://github.com-work/o/r', 'ssh://git@github.com-x.evil.com/o/r',
@@ -210,9 +210,9 @@ describe('smoke runs', () => {
     }
   });
 
-  // The property behind #32, checked against git itself: every ssh or scp-like origin repoFromUrl accepts
+  // The property behind #3, checked against git itself: every ssh or scp-like origin repoFromUrl accepts
   // makes git connect to a GitHub host. A stub GIT_SSH records the destination git hands to ssh.
-  test('harness-config: an accepted ssh origin is one git really sends to GitHub (#32)', () => {
+  test('harness-config: an accepted ssh origin is one git really sends to GitHub (#3)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ssh-'));
     const stub = join(dir, 'ssh');
     writeFileSync(stub, '#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_OUT"\nexit 1\n', { mode: 0o755 });
@@ -240,7 +240,7 @@ describe('smoke runs', () => {
     assert.ok(accepted >= 7, `positive controls accepted (${accepted})`);
   });
 
-  test('harness-config: a since that is not a YYYY-MM-DD date fails closed with 2 (#32)', () => {
+  test('harness-config: a since that is not a YYYY-MM-DD date fails closed with 2 (#3)', () => {
     for (const bad of [{ advisor: { since: 'never' } }, { advisor: { since: '9999' } },
       { advisor: { since: 20261015 } }, { advisor: { since: '2026-13-01' } }, { benchmark: { since: '2026-1-5' } },
       { advisor: { since: '2026-02-31' } }, { advisor: { since: null } }, { benchmark: [1] },

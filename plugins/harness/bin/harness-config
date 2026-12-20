@@ -56,7 +56,7 @@ function repoFromGit(root) {
   }
 }
 
-// `owner/name` from a GitHub origin (#32). An allow-list grammar, not a deny-list: every part must
+// `owner/name` from a GitHub origin (#3). An allow-list grammar, not a deny-list: every part must
 // match or the result is '' and the merge gate fails closed (set `repo` explicitly instead).
 //   user  optional `name@` (word chars, `.`, `~`, `-`); only http(s) may add `:token`. Never `%`: git
 //         percent-decodes ssh:// and git:// URLs before it finds the host, so `ssh://evil:%2F@github.com/o/r`
@@ -82,7 +82,7 @@ export function repoFromUrl(url) {
 }
 
 // `*.since` cutoffs are compared as strings against `YYYY-MM-DD-` file names, so a non-date would
-// silently exempt every spec (fails open, #32). '' means "every dated spec". The parents must be
+// silently exempt every spec (fails open, #3). '' means "every dated spec". The parents must be
 // objects: `"benchmark": [1]` would otherwise replace the default and switch the rule off.
 const SINCE_KEYS = ['advisor.since', 'benchmark.since'];
 const isDate = (v) =>

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.7 — 2026-12-19
+Config validation (from the security review of a project's 0.5.6 upgrade).
+- `harness-config`: `advisor.since` and `benchmark.since` must be a real calendar date `YYYY-MM-DD` or `""`, and
+  `advisor` / `benchmark` must be objects; anything else makes the config invalid, so every caller exits 2. Before,
+  a non-date string or number (`"never"`, `"9999"`) made `harness-spec-advisor-check` exempt every spec (string
+  compare, fails open), as did `benchmark.since: null`, and `"benchmark": [1]` switched the benchmark rule off.
+  (`2026-02-31` and `advisor.since: null` did no harm, but are now refused too.)
+- `harness-config`: `repo` from the git origin is parsed with an allow-list grammar and needs GitHub:
+  - http(s): `[user[:token]@]github.com[:port]/owner/name`; git://: `github.com[:port]/owner/name`, no user;
+  - ssh (`ssh://` or scp-like `user@host:`): `[user@]` and `github.com`, `ssh.github.com` (port 443) or an
+    `~/.ssh/config` alias named `github.com-<word>` (no dots; trusted by name, not by where it resolves);
+  - owner/name of `[\w.-]`, not dot-only and not `.git`; never `%` anywhere (git percent-decodes ssh:// and git://
+    URLs before finding the host, so `ssh://evil:%2F@github.com/o/r` goes to `evil`) and no password in ssh forms
+    (git takes `evil` as the host of `evil:x@github.com:o/r`).
+  Anything else (another host, GitHub Enterprise, another alias, `https://evil.com#@github.com/o/r`, …) gives `''`,
+  and the merge gate refuses every merge until `repo` is set explicitly. A test checks every accepted ssh origin
+  against the destination git really hands to ssh. New export `repoFromUrl`.
+  After upgrading, in each project with no `repo` key, run `harness-config get repo`: empty output means the gate
+  will refuse merges. Set `"repo": "owner/name"` in `.claude/harness.json`, or move a token out of the origin URL into
+  a credential helper. (Run it after the upgrade: 0.5.6 still prints a name for hosts 0.5.7 refuses.)
+
 ## 0.5.6 — 2026-12-18
 Gate hardening.
 - `merge-gate`: a merging command that also runs `cd`/`pushd`/`popd` (even quoted or escaped, as in `bash -c "cd …"` or `"cd"`), `env -C`/`--chdir`,

@@ -1,6 +1,6 @@
 {
   "name": "harness",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Agents, skills and hooks for the task pipeline, code review, gates and context memory. Reads per-project policy from .claude/harness.json.",
   "author": {
     "name": "dgupta2003"
