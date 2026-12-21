@@ -5,9 +5,11 @@
 #   harness-test-lock <command> [args...]   wait for the lock, run the command, release, exit with its code
 #   harness-test-lock --self-check
 #
-# Lock: a directory (mkdir is atomic) at $HARNESS_TEST_LOCK, default "${TMPDIR:-/tmp}/harness.testlock",
-# holding a pid file with THIS process's pid (alive for the whole run). A lock whose pid is dead, or that
-# has no pid file after 60 s, is stale: take-over renames it first, so of two waiters only one `mv` wins.
+# Lock: a directory at $HARNESS_TEST_LOCK, default "${TMPDIR:-/tmp}/harness.testlock", whose pid file
+# holds THIS process's pid (alive for the whole run). The pid file is the lock: bash noclobber creates it
+# with O_EXCL. Not `mkdir`: uutils coreutils (Ubuntu 26.04) stats, then mkdirs, so two racers both win (#5).
+# A lock whose pid is dead, or whose pid file is still empty after 60 s, is stale: take-over renames
+# the directory first, so of two waiters only one `mv` wins.
 # Released on exit, Ctrl-C or kill (not on kill -9: the dead pid makes it stale for the next waiter).
 # ponytail: a waiter reading the pid just before another waiter's take-over finishes can still rename
 # the new live lock (a microsecond window); a real fix needs flock(1), which macOS lacks. No rm -rf.
@@ -32,10 +34,10 @@ L="${HARNESS_TEST_LOCK:-${TMPDIR:-/tmp}/harness.testlock}"
 L="${L%/}"
 mkdir -p "$(dirname "$L")"
 waited=0
-until mkdir "$L" 2>/dev/null; do
+until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; do
   p=$(cat "$L/pid" 2>/dev/null)
   if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
-     { [ -z "$p" ] && [ -n "$(find "$L" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+     { [ -z "$p" ] && [ -n "$(find "$L/pid" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
     mv "$L" "$L.stale.$$" 2>/dev/null && { rm -f "$L.stale.$$/pid"; rmdir "$L.stale.$$" 2>/dev/null; }
   else
     [ "$waited" = 0 ] && echo "harness-test-lock: waiting for $L (held by pid ${p:-?})" >&2
@@ -43,7 +45,6 @@ until mkdir "$L" 2>/dev/null; do
     sleep 1
   fi
 done
-echo $$ > "$L/pid"
 release() { rm -f "$L/pid"; rmdir "$L" 2>/dev/null; }
 trap release EXIT
 trap 'exit 130' INT

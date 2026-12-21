@@ -52,6 +52,28 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock), 'lock released');
   });
 
+  // #5: Ubuntu 26.04's mkdir (uutils coreutils 0.10) stats, then mkdirs, and both racers succeed. The
+  // fake below widens that window to 300 ms so the race is certain, not a CI coin flip.
+  it('serializes even when mkdir is not atomic (stat-then-mkdir, #5)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const bin = join(t, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'mkdir'),
+      '#!/bin/bash\n[ "$1" = -p ] && exec /bin/mkdir "$@"\n[ -e "$1" ] && { echo "mkdir: $1: File exists" >&2; exit 1; }\nsleep 0.3\nexec /bin/mkdir -p "$@"\n',
+      { mode: 0o755 },
+    );
+    const lock = join(t, 'test.lock');
+    const log = join(t, 'log');
+    const body = (n) => `echo start${n} >> ${log}; sleep 0.5; echo end${n} >> ${log}`;
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const [a, b] = await Promise.all([lockRun(lock, body(1), env), lockRun(lock, body(2), env)]);
+    assert.deepEqual([a.status, b.status], [0, 0], a.err + b.err);
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    for (let i = 0; i < lines.length; i += 2) assert.equal(lines[i].slice(5), lines[i + 1].slice(3), lines.join(','));
+    assert.ok(!existsSync(lock), 'lock released');
+  });
+
   it('a lock held by a dead pid is taken over; a failing command still releases', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');

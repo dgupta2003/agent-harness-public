@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8 — 2026-12-20
+- `harness-test-lock`: two runs could hold the lock at once on Ubuntu 26.04 (#5). Its `mkdir` (uutils coreutils
+  0.10) stats and then creates, so when two runs race, both succeed; the lock relied on `mkdir` alone. The pid file
+  is now the lock, created with bash noclobber (`O_EXCL`); the directory is only its container. A lock directory
+  with no pid file is now free rather than held; an empty pid file older than 60 s is stale, as before. New test:
+  a stat-then-mkdir `mkdir` on `PATH` must still serialize two runs.
+
 ## 0.5.7 — 2026-12-19
 Config validation (from the security review of a project's 0.5.6 upgrade).
 - `harness-config`: `advisor.since` and `benchmark.since` must be a real calendar date `YYYY-MM-DD` or `""`, and
