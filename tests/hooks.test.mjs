@@ -574,6 +574,36 @@ describe('session-banner', () => {
     assert.match(out, /last done: Visual pass audit cwd fix \(#1234, closes #1218\)/);
     assert.doesNotMatch(out, /phase: 40/);
   });
+  it('last done: an escaped \\| or a | in a code span stays in the cell', async () => {
+    const log = [
+      '## Status', '', '| Item | Status |', '|---|---|',
+      '| fix a \\| b in `x|y` and ``p`|q`` | done |', '',
+    ].join('\n');
+    const p = bannerProject('banner-pipes', { banner: { status: { heading: 'Status' } } }, log);
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.match(out, /last done: fix a \| b in `x\|y` and ``p`\|q`` \| branch:/);
+  });
+  it('last done: a long cell is cut at 80 characters and marked with …', async () => {
+    const cell = 'é'.repeat(100);
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-long', { banner: { status: { heading: 'Status' } } }, log);
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.match(out, new RegExp(`last done: ${'é'.repeat(79)}… \\| branch:`));
+    const short = 'x'.repeat(80);
+    const p2 = bannerProject('banner-80', { banner: { status: { heading: 'Status' } } },
+      ['## Status', '', '| Item | Status |', '|---|---|', `| ${short} | done |`, ''].join('\n'));
+    assert.match((await banner(p2, { FAKE_TOTAL: '1' })).stdout, new RegExp(`last done: ${short} \\| branch:`));
+  });
+  it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
+    const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
+    const out = (await banner(p, { FAKE_LIST: '1' })).stdout;
+    assert.equal(out.match(/every merge will be refused until `repo` is set/g)?.length, 1, out);
+    assert.match(out, /\.claude\/harness\.json/);
+    const ok = bannerProject('banner-repo', {}, undefined);
+    assert.doesNotMatch((await banner(ok, { FAKE_TOTAL: '1' })).stdout, /merge will be refused/);
+    const off = bannerProject('banner-gate-off', { repo: undefined, mergeGate: { enabled: false } }, undefined);
+    assert.doesNotMatch((await banner(off, { FAKE_LIST: '1' })).stdout, /merge will be refused/);
+  });
   it('#8: without banner.status the banner names no phase (no guessing)', async () => {
     const p = bannerProject('banner-nostatus', {}, LOG);
     const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
