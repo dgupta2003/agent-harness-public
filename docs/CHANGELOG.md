@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.6.0 — 2026-12-21
+Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
+
+**Breaking: `.claude/harness.json` is now strict.**
+- `harness-config`: an unknown or misspelled key now makes the config invalid (exit 2), with the closest known
+  key suggested: `unknown key mergegate (did you mean mergeGate?)`. Before, a typo was silently ignored, so
+  `"mergegate": {"enabled": true}` left the merge gate off. Editor and comment keys (`$schema`, `//`) count as
+  unknown too. (#10)
+- `harness-config`: every key has a type, and a wrong-typed value is invalid (exit 2), including `null`. Before,
+  `mergeGate.enabled: "yes"` loaded and left the gate off. (#10)
+- Invalid config fails closed as before: blocking hooks exit 2 with the message; nudge hooks warn.
+
+**New**
+- `harness-config doctor`: one `ok` / `warn` / `fail` line per setup check (config, required keys, `repo`, the
+  risk-path list, rules and steer files, `gh` sign-in, `minVersion`, a vendored `scripts/harness/` that drifted
+  from the plugin); exits non-zero on any `fail`. Bare `harness-config` and `--help` print the subcommands. (#10)
+- Session banner: warns when the merge gate is on and `repo` is empty (every merge would be refused). (#9)
+- `harness-worktree-gc --apply --quiet` (SessionStart): prints one line,
+  `harness gc: removed N worktree(s), M branch(es)`, when it removed, pruned or deleted anything; silent
+  otherwise. Its non-quiet `removed N` also counts pruned stale entries. (#9)
+
+**Fixes**
+- `harness-lane`: for npm, whether the main checkout's `node_modules` is current is decided by comparing
+  `package-lock.json` with `node_modules/.package-lock.json`, not by file times. A branch switch that rewrote the
+  lockfile no longer forces a full `npm ci`. A missing or unreadable install record still means install; pnpm,
+  yarn and v1 npm lockfiles keep the time rule. (#8)
+- Session banner "last done": an escaped `\|` or a `|` inside backticks no longer cuts the cell; long cells end
+  with `…`; parse input is capped so a huge row cannot stall SessionStart. (#9)
+- `harness-worktree-gc`: `git worktree prune` runs even if counting worktrees fails. (#9)
+- `examples/.claude/settings.json`: the tripwire hook runs only when `scripts/harness/harness-tripwire` exists,
+  so a project that skipped vendoring gets no module-not-found error each session. (#9)
+
+**Skills and agents** (#7)
+- `/harness:code-review` posts through `harness-marker --body-file`; its templates no longer carry the marker
+  line (which `harness-marker` refused).
+- Sibling search: trace every raw or unfiltered read by caller into imported helpers (1–2 hops), not by grepping
+  the field name per file (developer exit criteria, QA, the task skill, code-review reviewer a).
+- Code-review reviewer a: the git-history and prior-PR-comments half is mandatory.
+- `harness:qa`: `gap:` only for a real uncovered case.
+- Task skill: the security baseline diffs `origin/<trunk>...<branch>` in a subagent instead of the built-in
+  `/security-review` (which diffs against the default branch); Stage 5 docs commits and doc-only advisor fixes
+  go out in one final push; on a non-default trunk, close the issue by hand after the merge.
+- `harness:docs`: works only in the lane worktree, edits the context log with the Edit tool and always runs
+  `harness-gen-context` after.
+
+**Upgrading**
+- After `claude plugin update`, run `harness-config doctor` in each project. Remove or fix any key it reports
+  as unknown or wrongly typed; until then the harness fails closed there.
+- Projects that vendor `scripts/harness/` (the pre-push gate): re-copy `plugins/harness/bin/*` and
+  `package.json`. An older vendored copy rejects keys it does not know.
+- Projects that copied the example tripwire hook: replace its command with the one in
+  `examples/.claude/settings.json`.
+- Anything that parsed the quiet gc output (it used to print nothing) now sees one line when gc acted.
+
 ## 0.5.8 — 2026-12-20
 - `harness-test-lock`: two runs could hold the lock at once on Ubuntu 26.04 (#5). Its `mkdir` (uutils coreutils
   0.10) stats and then creates, so when two runs race, both succeed; the lock relied on `mkdir` alone. The pid file
