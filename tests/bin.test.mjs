@@ -282,6 +282,24 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: a value of the wrong type fails closed with 2 (a typo must not switch the gate off)', () => {
+    for (const [extra, msg] of [
+      [{ mergeGate: { enabled: 'yes' } }, 'mergeGate.enabled must be a boolean (got "yes")'],
+      [{ mergeGate: { enabled: 1 } }, 'mergeGate.enabled must be a boolean'],
+      [{ mergeGate: { stages: null } }, 'mergeGate.stages must be an array'],
+      [{ benchmark: { required: 'false' } }, 'benchmark.required must be a boolean'],
+      [{ staleWatch: '.claude' }, 'staleWatch must be an array'],
+      [{ riskPaths: null }, 'riskPaths must be a string'],
+      [{ commands: { test: ['npm', 'test'] } }, 'commands.test must be a string'],
+      [{ backlog: { tracker: true } }, 'backlog.tracker must be a number or a string'],
+    ]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...extra } }));
+      assert.equal(r.status, 2, JSON.stringify(extra));
+      assert.ok(r.stderr.includes(msg), `${JSON.stringify(extra)}: ${r.stderr}`);
+    }
+    assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 1 } })).status, 2, 'required key not a string');
+  });
+
   test('harness-config: every documented key, the example and this repo config all pass', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..');
     const every = {
