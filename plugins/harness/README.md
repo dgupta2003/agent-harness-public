@@ -11,10 +11,15 @@ Read only through `bin/harness-config`. Three states:
 | State | harness-config exit | Hooks | Skills/agents |
 |---|---|---|---|
 | no `harness.json` | 3 | exit 0 silently (harness off here) | say the project has no harness config and stop (exception: `visual-pass` and `benchmark` still run with defaults and say so — measuring a screen or checking the industry is useful anywhere) |
-| invalid / missing required key | 2 | blocking hooks exit 2 with its message; nudge hooks print a warning, exit 0 | stop and report |
+| invalid / missing required key / unknown key | 2 | blocking hooks exit 2 with its message; nudge hooks print a warning, exit 0 | stop and report |
 | ok | 0 | normal behaviour | normal |
 
-Keys (required: `prefix`, `trunk`):
+Keys (required: `prefix`, `trunk`). The table is the whole schema: any other key, at the top level or inside
+one of the objects below (`commands`, `backlog`, `mergeGate`, `guardWrite`, `guardWrite.steer`, `retro`,
+`benchmark`, `advisor`, `visual`, `gc`, `banner`, `banner.status`), makes the config invalid (exit 2) with the
+closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects. A typo
+would otherwise switch a feature (the merge gate) off without a word. The list lives in `SCHEMA` in
+`bin/harness-config`; add a key there and here together.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -45,6 +50,13 @@ Keys (required: `prefix`, `trunk`):
 | `banner.status.heading` | none | heading of the context-log table whose last row the session banner reports as "last done" |
 | `auditAllowlist` | `.audit-allowlist.json` | dependency-audit allowlist used by `harness-audit-gate` |
 | `minVersion` | none | project expects at least this plugin version: the plugin banner warns, and the committed `harness-tripwire` SessionStart hook warns when the plugin is missing, disabled or older |
+
+Setup check: `harness-config doctor` prints one `ok` / `warn` / `fail` line per check: the config (none: how
+to start, exit 3; invalid: the reason, exit 2), `repo` (warn when empty while `mergeGate.enabled`: every merge
+would be refused), the risk-path list exists and has globs, the configured `guardWrite.steer` files exist, `gh`
+installed and signed in (warn only), the plugin version against `minVersion`, and whether a vendored
+`scripts/harness/` matches the plugin's `bin/` (warn on drift). Exit 1 when any line is `fail`, else 0.
+`harness-config` alone or `--help` prints the subcommands.
 
 ### 2. Risk-path list format
 One bash glob per line, repo-relative, `*` spans `/`. `!glob` excludes (checked first). `#` comments.

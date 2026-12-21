@@ -2,21 +2,80 @@
 // Reads the project's .claude/harness.json — the one per-project config every hook, script and
 // skill in this plugin uses. Three states:
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
-//   exit 2  harness.json unreadable/invalid, a required key missing, a non-object advisor/benchmark or a
+//   exit 2  harness.json unreadable/invalid, a required key missing, a key not in SCHEMA (a typo would
+//           otherwise switch a feature off silently), a non-object where SCHEMA has an object, or a
 //           *.since that is not a real YYYY-MM-DD date or "": callers fail closed.
 //   exit 0  value(s) printed.
-// Usage:
-//   harness-config root                      project root
-//   harness-config plugin-root               this plugin's install dir (works without a project config)
-//   harness-config get <key[.sub]>           one value: strings raw, arrays one item per line, objects JSON
-//   harness-config sh <key[.sub]>...         HC_<key_sub>='value' lines for `eval` (arrays space-joined)
-//   harness-config --self-check
-import { readFileSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+// Usage: see USAGE below (`harness-config --help`).
+import { readFileSync, existsSync, readdirSync, realpathSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = dirname(fileURLToPath(import.meta.url));
+export const PLUGIN_ROOT = join(BIN, '..');
+
+const USAGE = `usage: harness-config <command>
+  doctor             check this project's harness setup: one ok/warn/fail line per check
+  get <key[.sub]>    print one config value (strings raw, arrays one item per line, objects JSON)
+  sh <key[.sub]>...  print HC_<key_sub>='value' lines for eval (arrays space-joined)
+  root               print the project root
+  plugin-root        print this plugin's install folder (works without a project config)
+  --self-check       run the built-in asserts (no network)
+exit: 0 ok, 1 doctor found a fail, 2 invalid config (the harness fails closed),
+      3 no .claude/harness.json (harness off), 64 bad usage
+keys: ${join(PLUGIN_ROOT, 'README.md')} (section 1)`;
+
+// Every documented key (README section 1): the one list strict loading checks. 1 marks a leaf; an
+// object lists the keys allowed inside it, and the config's value there must be a JSON object too.
+const SCHEMA = {
+  prefix: 1, name: 1, trunk: 1, prod: 1, repo: 1, riskPaths: 1, markerPrefix: 1,
+  contextSource: 1, contextDir: 1,
+  commands: { test: 1, lint: 1, typecheck: 1, install: 1 },
+  backlog: { blockerLabel: 1, tracker: 1 },
+  mergeGate: { enabled: 1, stages: 1, naLine: 1 },
+  guardWrite: { block: 1, steer: { risk: 1, strict: 1 } },
+  retro: { paths: 1 },
+  staleWatch: 1, scenarioTests: 1, docsPaths: 1, auditAllowlist: 1, minVersion: 1,
+  benchmark: { required: 1, since: 1 },
+  advisor: { since: 1 },
+  visual: { widths: 1, command: 1 },
+  gc: { regenerable: 1 },
+  banner: { status: { heading: 1 } },
+};
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Edit distance, case-insensitive (mergegate -> mergeGate is 0).
+function distance(a, b) {
+  a = a.toLowerCase();
+  b = b.toLowerCase();
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++)
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// The sibling key a typo most likely meant, or '' when none is close (at most half the longer name).
+function closest(key, known) {
+  const [d, best] = known.map((k) => [distance(key, k), k]).sort((x, y) => x[0] - y[0])[0] || [];
+  return best && d <= Math.max(key.length, best.length) / 2 ? best : '';
+}
+function unknownKey(c, schema = SCHEMA, path = '') {
+  for (const [k, v] of Object.entries(c)) {
+    if (!Object.hasOwn(schema, k)) {
+      const near = closest(k, Object.keys(schema));
+      return `unknown key ${path}${k}${near ? ` (did you mean ${path}${near}?)` : ''}`;
+    }
+    if (schema[k] === 1) continue;
+    if (!isObj(v)) return `${path}${k} must be an object (got ${JSON.stringify(v)})`;
+    const bad = unknownKey(v, schema[k], `${path}${k}.`);
+    if (bad) return bad;
+  }
+  return '';
+}
 
 const REQUIRED = ['prefix', 'trunk'];
 const defaults = (c, root) => ({
@@ -129,7 +188,7 @@ export function load(root) {
     return { state: 'invalid', error: `${file}: not a JSON object` };
   const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]);
   if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
-  const bad = badConfig(c);
+  const bad = badConfig(c) || unknownKey(c);
   if (bad) return { state: 'invalid', error: `${file}: ${bad}` };
   return { state: 'ok', config: merge(defaults(c, root), c) };
 }
@@ -153,12 +212,101 @@ const fmt = (v, sep) =>
   v == null ? '' : Array.isArray(v) ? v.join(sep) : typeof v === 'object' ? JSON.stringify(v) : String(v);
 const shq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+// Same order as harness-tripwire's cmp (not imported: harness-tripwire runs its hook on import).
+const cmpVersion = (a, b) => {
+  const x = String(a).split('.').map(Number);
+  const y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  return 0;
+};
+const readOr = (f, fallback = null) => {
+  try {
+    return readFileSync(f, 'utf8');
+  } catch {
+    return fallback;
+  }
+};
+
+// One line per check; exit 3 / 2 as `get` would, else 1 when any check failed.
+function doctor(root) {
+  let failed = false;
+  const say = (level, msg) => {
+    if (level === 'fail') failed = true;
+    console.log(`${level.padEnd(4)}  ${msg}`);
+  };
+  const r = load(root);
+  if (r.state === 'off') {
+    say('fail', `config: no .claude/harness.json in ${root}: the harness is off here. Start with ` +
+      `{ "prefix": "<short id>", "trunk": "<branch PRs target>" }; every key: ${join(PLUGIN_ROOT, 'README.md')}`);
+    process.exit(3);
+  }
+  if (r.state === 'invalid') {
+    say('fail', `config: ${r.error}`);
+    process.exit(2);
+  }
+  const c = r.config;
+  say('ok', `config: valid; prefix ${c.prefix}, trunk ${c.trunk}`);
+
+  if (c.repo) say('ok', `repo: ${c.repo}`);
+  else if (c.mergeGate.enabled)
+    say('warn', 'repo: empty while mergeGate.enabled: every merge will be refused. Set "repo": "owner/name" ' +
+      '(or a GitHub origin remote)');
+  else say('ok', 'repo: none (merge gate off)');
+
+  // Parsed as harness-is-risk-path does: `#` comments, all whitespace dropped, blank lines skipped.
+  const list = readOr(join(root, c.riskPaths));
+  if (list === null)
+    say('fail', `riskPaths: ${c.riskPaths} missing or unreadable: harness-is-risk-path fails closed (every file is risk)`);
+  else {
+    const globs = list.split('\n').map((l) => l.replace(/#.*/, '').replace(/\s/g, '')).filter(Boolean);
+    const empty = globs.filter((g) => g === '!');
+    if (empty.length) say('fail', `riskPaths: ${c.riskPaths} has a bare "!" line (an empty exclusion)`);
+    else if (!globs.length) say('warn', `riskPaths: ${c.riskPaths} has no globs: no file is a risk path`);
+    else say('ok', `riskPaths: ${globs.length} globs in ${c.riskPaths}`);
+  }
+
+  for (const kind of ['risk', 'strict']) {
+    const f = c.guardWrite.steer[kind];
+    if (f) say(existsSync(join(root, f)) ? 'ok' : 'fail', `guardWrite.steer.${kind}: ${f}${existsSync(join(root, f)) ? '' : ' missing'}`);
+  }
+
+  const gh = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8' });
+  if (gh.error) say('warn', 'gh: not installed: PRs, stage markers and the merge gate need the GitHub CLI');
+  else if (gh.status) say('warn', 'gh: not signed in to github.com: run `gh auth login`');
+  else say('ok', 'gh: signed in to github.com');
+
+  let version = null;
+  try {
+    version = JSON.parse(readOr(join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'null'))?.version || null;
+  } catch {}
+  if (!version) say('warn', `plugin: no manifest version at ${PLUGIN_ROOT}; cannot check minVersion`);
+  else if (c.minVersion && cmpVersion(version, c.minVersion) < 0)
+    say('fail', `plugin: ${version}, but the project's minVersion is ${c.minVersion}: claude plugin update`);
+  else say('ok', `plugin: ${version}${c.minVersion ? ` (minVersion ${c.minVersion})` : ''}`);
+
+  const vend = join(root, 'scripts', 'harness');
+  if (!existsSync(vend)) say('ok', 'scripts/harness/: not vendored (only the optional pre-push gate needs it)');
+  else if (realpathSync(vend) === realpathSync(BIN))
+    say('warn', 'scripts/harness/: this is the vendored copy; run the plugin\'s harness-config doctor to compare');
+  else {
+    const want = [...readdirSync(BIN).map((f) => [join(BIN, f), f]), [join(PLUGIN_ROOT, 'package.json'), 'package.json']];
+    const drift = want.filter(([src, f]) => readOr(join(vend, f)) !== readOr(src)).map(([, f]) => f);
+    if (drift.length)
+      say('warn', `scripts/harness/: differs from the plugin's bin/ in ${drift.join(', ')}: re-copy it ` +
+        `(cp ${join(BIN, '*')} ${join(PLUGIN_ROOT, 'package.json')} scripts/harness/)`);
+    else say('ok', `scripts/harness/: matches the plugin's bin/`);
+  }
+  process.exit(failed ? 1 : 0);
+}
+
 function main(argv) {
   const [cmd, ...keys] = argv;
+  if (cmd === undefined || cmd === '--help' || cmd === '-h' || cmd === 'help') return void console.log(USAGE);
   if (cmd === '--self-check') return selfCheck();
   if (cmd === 'plugin-root') return void console.log(PLUGIN_ROOT);
   const root = projectRoot();
   if (cmd === 'root') return void console.log(root);
+  if (cmd === 'doctor' && !keys.length) return doctor(root);
   const r = load(root);
   if (r.state === 'off') process.exit(3);
   if (r.state === 'invalid') {
@@ -170,7 +318,7 @@ function main(argv) {
     for (const k of keys) console.log(`HC_${k.replace(/\W/g, '_')}=${shq(fmt(get(r.config, k), ' '))}`);
     return;
   }
-  console.error('usage: harness-config root | plugin-root | get <key> | sh <key>... | --self-check');
+  console.error(USAGE);
   process.exit(64);
 }
 
@@ -200,6 +348,11 @@ function selfCheck() {
   assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
   assert(badConfig({ advisor: { since: 'never' } }).startsWith('advisor.since') && badConfig({ benchmark: { since: 1 } }), 'non-dates fail');
   assert(badConfig({ advisor: { since: '2026-02-31' } }) && badConfig({ benchmark: [1] }).startsWith('benchmark must'), 'impossible dates and non-object parents fail');
+  assert(unknownKey({ mergegate: {} }) === 'unknown key mergegate (did you mean mergeGate?)', 'case typo names the key');
+  assert(unknownKey({ guardWrite: { steer: { rsik: 'x' } } }).includes('guardWrite.steer.risk?'), 'nested typo');
+  assert(unknownKey({ zzzzzzzz: 1 }) === 'unknown key zzzzzzzz' && unknownKey({ __proto__: 1, constructor: 1 }), 'no far guess; no prototype keys');
+  assert(unknownKey({ mergeGate: true }).startsWith('mergeGate must be an object') && !unknownKey({ prefix: 'x', commands: { test: 'a' } }), 'object parents');
+  assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
   console.log('harness-config self-check ok');

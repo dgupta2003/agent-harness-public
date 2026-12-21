@@ -303,6 +303,79 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: bare and --help print the usage with every subcommand', () => {
+    for (const args of [[], ['--help']]) {
+      const r = run('harness-config', args, project({ config: null }));
+      assert.equal(r.status, 0, r.stderr);
+      for (const cmd of ['doctor', 'get', 'sh', 'root', 'plugin-root', '--self-check']) assert.ok(r.stdout.includes(cmd), cmd);
+    }
+    assert.equal(run('harness-config', ['nope'], project()).status, 64);
+  });
+
+  describe('harness-config doctor', () => {
+    const version = JSON.parse(readFileSync(join(BIN, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
+    // A PATH with node and git, plus a fake gh exiting `ghExit` (null: no gh at all).
+    const pathWith = (ghExit) => {
+      const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
+      for (const t of ['node', 'git'])
+        execFileSync('ln', ['-s', execFileSync('/usr/bin/which', [t], { encoding: 'utf8' }).trim(), join(d, t)]);
+      if (ghExit !== null) writeFileSync(join(d, 'gh'), `#!/bin/sh\nexit ${ghExit}\n`, { mode: 0o755 });
+      return d;
+    };
+    const doctor = (dir, ghExit = 0) => run('harness-config', ['doctor'], dir, { PATH: pathWith(ghExit) });
+
+    test('no config: says how to start, exit 3', () => {
+      const r = doctor(project({ config: null }));
+      assert.equal(r.status, 3);
+      assert.match(r.stdout, /^fail {2}config: no \.claude\/harness\.json .*"prefix".*"trunk"/);
+    });
+
+    test('invalid config: the reason, exit 2', () => {
+      const r = doctor(project({ config: { prefix: 'p', trunk: 't', mergegate: { enabled: true } } }));
+      assert.equal(r.status, 2);
+      assert.match(r.stdout, /^fail {2}config: .*unknown key mergegate \(did you mean mergeGate\?\)/);
+    });
+
+    test('healthy setup: every line ok, exit 0', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', minVersion: '0.0.1', guardWrite: { steer: { risk: 'steer.md' } } } });
+      put(dir, '.claude/risk-paths', '# c\nsrc/pay/*\n!src/pay/ok.ts\n');
+      put(dir, 'steer.md', 'x');
+      for (const f of readdirSync(BIN)) put(dir, `scripts/harness/${f}`, readFileSync(join(BIN, f), 'utf8'));
+      put(dir, 'scripts/harness/package.json', readFileSync(join(BIN, '..', 'package.json'), 'utf8'));
+      const r = doctor(dir);
+      assert.equal(r.status, 0, r.stdout);
+      assert.doesNotMatch(r.stdout, /^(warn|fail)/m);
+      for (const line of [/^ok {4}config: valid; prefix p, trunk t$/m, /^ok {4}repo: none \(merge gate off\)$/m,
+        /^ok {4}riskPaths: 2 globs/m, /^ok {4}guardWrite\.steer\.risk: steer\.md$/m, /^ok {4}gh: signed in/m,
+        new RegExp(`^ok {4}plugin: ${version.replace(/\./g, '\\.')} \\(minVersion 0\\.0\\.1\\)$`, 'm'),
+        /^ok {4}scripts\/harness\/: matches/m])
+        assert.match(r.stdout, line);
+    });
+
+    test('problems: fail lines exit 1; warnings name the fix', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', mergeGate: { enabled: true }, minVersion: '99.0.0',
+        guardWrite: { steer: { strict: 'gone.md' } } } });
+      put(dir, 'scripts/harness/harness-config', 'old');
+      const r = doctor(dir, 1);
+      assert.equal(r.status, 1, r.stdout);
+      for (const line of [/^warn {2}repo: empty while mergeGate\.enabled: every merge will be refused/m,
+        /^fail {2}riskPaths: \.claude\/risk-paths missing/m, /^fail {2}guardWrite\.steer\.strict: gone\.md missing$/m,
+        /^warn {2}gh: not signed in/m, /^fail {2}plugin: .*minVersion is 99\.0\.0/m,
+        /^warn {2}scripts\/harness\/: differs .* in .*harness-config.*package\.json/m])
+        assert.match(r.stdout, line);
+      put(dir, '.claude/risk-paths', '# only comments\n');
+      assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* no globs/m);
+    });
+
+    test('no gh: a warning, not a failure', () => {
+      const dir = project();
+      put(dir, '.claude/risk-paths', 'src/*\n');
+      const r = doctor(dir, null);
+      assert.equal(r.status, 0, r.stdout);
+      assert.match(r.stdout, /^warn {2}gh: not installed/m);
+    });
+  });
+
   test('audit-gate: allowlist file from config, blocks the rest', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
     const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });
