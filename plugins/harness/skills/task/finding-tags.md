@@ -18,7 +18,7 @@ Reviewers tag each finding. The PM (the `/harness:task` orchestrator) applies th
   the Scope is in Scope wherever it lands, and an Owner-approved `gap:` widens Scope (update the Scope line in
   the PR body and in every later brief). Any other pre-existing defect or improvement noticed outside Scope,
   including one on a line this PR changes, is `unrelated:`: an Issue, never a fix here (Stages 2-4 and the PM
-  raise it; `/harness:code-review` drops it). Changing how a gate, stage or process works is outside Scope
+  raise it; `/harness:code-review` drops it). Polish outside Scope is `nit:`, not `unrelated:`. A pre-existing defect inside Scope on a line this PR changes is `breaks:`: fixed in this PR. Changing how a gate, stage or process works is outside Scope
   unless the task is about that gate: stop and ask the Owner, even when it is a fix for a finding on the Scope
   or a HIGH or Security-floor fix (asking does not defer the fix: it is still made in this PR; a fan-out lane
   asks the orchestrator). Where this rule and an existing rule disagree (Security floor, HIGH loop-back,
