@@ -54,7 +54,7 @@ would otherwise switch a feature (the merge gate) off without a word. The list l
 | `gc.regenerable` | `[]` | extra ignored directories `harness-worktree-gc` may delete with a merged lane |
 | `banner.status.heading` | none | heading of the context-log table whose last row the session banner reports as "last done" |
 | `auditAllowlist` | `.audit-allowlist.json` | dependency-audit allowlist used by `harness-audit-gate` |
-| `minVersion` | none | project expects at least this plugin version: the plugin banner warns, and the committed `harness-tripwire` SessionStart hook warns when the plugin is missing, disabled or older |
+| `minVersion` | none | project expects at least this plugin version (`X.Y.Z` digits, or `""` for no floor; anything else is exit 2): the plugin banner warns, and the committed `harness-tripwire` SessionStart hook warns when the plugin is missing, disabled or older |
 
 Setup check: `harness-config doctor` prints one `ok` / `warn` / `fail` line per check: the config (none: how
 to start, exit 3; invalid: the reason, exit 2), required keys, `repo` (warn when it is not `owner/name`, or empty

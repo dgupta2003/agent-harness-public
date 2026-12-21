@@ -170,6 +170,9 @@ function badConfig(c) {
     if (v !== undefined && v !== '' && !isDate(v))
       return `${k} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(v)})`;
   }
+  // A non-numeric floor compares as 0.0.0 and never fires (#15). '' means no floor.
+  if (typeof c.minVersion === 'string' && c.minVersion !== '' && !/^\d+\.\d+\.\d+$/.test(c.minVersion))
+    return `minVersion must be X.Y.Z digits or "" (got ${JSON.stringify(c.minVersion)})`;
   return '';
 }
 
@@ -369,6 +372,7 @@ function selfCheck() {
   assert(unknownKey({ mergeGate: true }).startsWith('mergeGate must be an object') && !unknownKey({ prefix: 'x', commands: { test: 'a' } }), 'object parents');
   assert(unknownKey({ mergeGate: { enabled: 'yes' } }) === 'mergeGate.enabled must be a boolean (got "yes")' && unknownKey({ staleWatch: 'x' }).includes('an array'), 'leaf types');
   assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
+  assert(badConfig({ minVersion: 'v1.0.0' }).startsWith('minVersion must') && !badConfig({ minVersion: '' }) && !badConfig({ minVersion: '1.2.3' }), 'minVersion is X.Y.Z or ""');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
   console.log('harness-config self-check ok');
