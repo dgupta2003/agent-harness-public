@@ -337,6 +337,14 @@ describe('smoke runs', () => {
     assert.equal(r.stdout, '--list\n', 'any argument means match mode, whatever the env var');
   });
 
+  test('is-risk-path: a missing list path from config prints escaped, still exit 2 (#13)', () => {
+    const dir = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u001b[2J\u202e\u2028.txt' } });
+    const r = run('harness-is-risk-path', ['x'], dir);
+    assert.equal(r.status, 2, r.stderr);
+    assert.doesNotMatch(r.stderr, /[\u001b\u202e\u2028]/);
+    assert.match(r.stderr, /^harness-is-risk-path: .*missing$/m);
+  });
+
   test('harness-config: a minVersion that is not X.Y.Z digits fails closed with 2 (#15)', () => {
     for (const v of ['v99.0.0', 'latest', '1.2', '1.2.3-beta']) {
       const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', minVersion: v } }));
@@ -452,6 +460,19 @@ describe('smoke runs', () => {
       assert.equal(r.status, 2, r.stderr);
       assert.doesNotMatch(r.stderr, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
       assert.match(r.stderr, /\\x1b\[2J\\x9b/);
+    });
+
+    test('bidi and line-separator characters in config strings print as \\uXXXX (#13)', () => {
+      const dir = project({ config: { prefix: 'p\u202ex\u2028y', trunk: 't', 'k\u2066\u2029': 1 } });
+      put(dir, '.claude/risk-paths', 'src/*');
+      const bidi = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
+      let r = doctor(dir);
+      assert.doesNotMatch(r.stdout, bidi);
+      assert.match(r.stdout, /k\\u2066\\u2029/, 'unknown key name escaped in the load error doctor prints');
+      writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p\u202ex\u2028y', trunk: 't' }));
+      r = doctor(dir);
+      assert.doesNotMatch(r.stdout, bidi);
+      assert.match(r.stdout, /prefix p\\u202ex\\u2028y/);
     });
 
     test('gh that hangs: a timeout warning, not a hang (#13)', () => {
