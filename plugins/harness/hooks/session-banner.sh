@@ -13,8 +13,8 @@ cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
 # Every config value, config error, gh text, the branch name and the last-done cell is shown through
 # clean() (#12, #27): the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then
-# | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (default)
-# marked with …. One class, one place, every field.
+# | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (500 for the
+# config error) marked with …. One class, one place, every field.
 export HARNESS_STRIP='[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
 clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
   .replace(/\|/g, "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
@@ -22,8 +22,9 @@ cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch cont
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
-  *) # The error quotes the repo's own keys and values: stripped, but not cut (it names the file to fix).
-     msg=$(node -e "$clean_js"' console.log(clean(process.argv[1], Infinity))' -- "$cfg" 2>/dev/null)
+  *) # The error quotes the repo's own keys and values: stripped, and cut at 500 (not 80: it names the file
+     # to fix), so a hostile key can't fill the context (#27 security review).
+     msg=$(node -e "$clean_js"' console.log(clean(process.argv[1], 500))' -- "$cfg" 2>/dev/null)
      echo "WARNING: ${msg:-harness-config: .claude/harness.json is invalid (run harness-config doctor)}"; exit 0 ;;
 esac
 src="$HC_contextSource"; index="$HC_contextDir/INDEX.md"
