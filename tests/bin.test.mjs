@@ -308,6 +308,16 @@ describe('smoke runs', () => {
     assert.equal(r.stdout, 'src/pay/x.ts\n');
   });
 
+  test('harness-config: a minVersion that is not X.Y.Z digits fails closed with 2 (#15)', () => {
+    for (const v of ['v99.0.0', 'latest', '1.2', '1.2.3-beta']) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', minVersion: v } }));
+      assert.equal(r.status, 2, v);
+      assert.ok(r.stderr.includes(`minVersion must be X.Y.Z digits or "" (got "${v}")`), r.stderr);
+    }
+    for (const v of ['0.5.8', '10.0.12', ''])
+      assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', minVersion: v } })).status, 0, v);
+  });
+
   test('harness-config: every documented key, the example and this repo config all pass', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..');
     const every = {
