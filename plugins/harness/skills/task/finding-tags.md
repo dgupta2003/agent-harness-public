@@ -15,8 +15,11 @@ Reviewers tag each finding. The PM (the `/harness:task` orchestrator) applies th
 - **Security floor.** A HIGH security finding, or any real finding on a risk path (`harness-is-risk-path`) or a security-floor path named in the project's `.claude/rules/security.md`, is `breaks` whatever its tag: fixed in the PR, never a `nit:`, deferred only by the Owner.
 - **Scope.** A change to behaviour outside the stated Scope is `breaks:` (revert it in this PR), even when it
   looks like an improvement; so is a different result for any Must not change item. A fix for a finding on the
-  Scope is in Scope wherever it lands. Something noticed outside Scope is `unrelated:`: an Issue, never a fix
-  here. Changing how a gate, stage or process works is outside Scope unless the task is about that gate. The
-  security floor covers this PR's diff; a security hole outside Scope is an Issue, and a HIGH one goes
-  straight to the Owner.
+  Scope is in Scope wherever it lands, and an Owner-approved `gap:` (its Amendments row) widens Scope. A defect
+  in code this PR does not change is `unrelated:`: an Issue, never a fix here (Stages 2-4 and the PM raise it;
+  `/harness:code-review` drops it). Changing how a gate, stage or process works is outside Scope unless the task
+  is about that gate; if this task's own fix needs one, stop and ask the Owner (a fan-out lane asks the
+  orchestrator). The security floor still wins: a real finding on lines this PR changes, on a risk path or a
+  security-floor path, stays `breaks:`. A security hole in untouched code outside Scope is an Issue, and a HIGH
+  one goes to the Owner at once.
 - **The PM may only raise severity.** If the PM thinks a reviewer's `breaks` is really a `gap` or a `nit`, disputes go to the Owner.
