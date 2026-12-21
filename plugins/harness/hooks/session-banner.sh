@@ -11,20 +11,23 @@ set -uo pipefail
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
+# Every config value, config error, gh text, the branch name and the last-done cell is shown through
+# clean() (#12, #27): the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then
+# | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (default)
+# marked with …. One class, one place, every field.
+export HARNESS_STRIP='[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
+clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
+  .replace(/\|/g, "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
 cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
-  *) echo "WARNING: $cfg"; exit 0 ;;
+  *) # The error quotes the repo's own keys and values: stripped, but not cut (it names the file to fix).
+     msg=$(node -e "$clean_js"' console.log(clean(process.argv[1], Infinity))' -- "$cfg" 2>/dev/null)
+     echo "WARNING: ${msg:-harness-config: .claude/harness.json is invalid (run harness-config doctor)}"; exit 0 ;;
 esac
 src="$HC_contextSource"; index="$HC_contextDir/INDEX.md"
 
-# Every config value, gh text, the branch name and the last-done cell is shown through clean() (#12, #27):
-# the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then | becomes ¦ (a cell must not forge the
-# "| branch:" segment), then a cut at 80 characters marked with …. One class, one place, every field.
-export HARNESS_STRIP='[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
-clean_js='const clean = (s) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
-  .replace(/\|/g, "\u00a6").trim()]; return c.length > 80 ? c.slice(0, 79).join("") + "\u2026" : c.join(""); };'
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)  # refs allow bidi, zero-width and | (#27 review)
 d_branch="" d_name="" d_min="" d_stale="" d_trunk="" d_src="" d_dir="" d_label=""
 { IFS= read -r -d '' d_name; IFS= read -r -d '' d_min; IFS= read -r -d '' d_stale; IFS= read -r -d '' d_trunk
@@ -113,7 +116,7 @@ if [ -n "$blockers" ]; then
   echo "OPEN BLOCKERS ($d_label):"
   # Titles are anyone's text: each tab-separated column through clean(), lines and tabs kept.
   printf %s "$blockers" | node -e "$clean_js"'
-    for (const l of require("fs").readFileSync(0, "utf8").split("\n")) console.log(l.split("\t").map(clean).join("\t"));' 2>/dev/null
+    for (const l of require("fs").readFileSync(0, "utf8").split("\n")) console.log(l.split("\t").map((v) => clean(v)).join("\t"));' 2>/dev/null
 fi
 
 # Exact count (#7): the search API's total, not a capped list length. Fallback: list up to 1000, and
