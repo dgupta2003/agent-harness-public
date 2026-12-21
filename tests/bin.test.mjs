@@ -311,15 +311,30 @@ describe('smoke runs', () => {
     assert.equal(r.stdout, 'src/pay/x.ts\n');
   });
 
-  test('is-risk-path --list: the one risk-list parser doctor also uses (#13)', () => {
+  test('is-risk-path: HARNESS_RISK_LIST_FILE with no args is the one risk-list parser doctor also uses (#13)', () => {
     const dir = project();
     put(dir, 'list', '# c\n src/a/* # x\n\n!src/a/ok.ts\nsrc/pay/*');
-    const r = spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'list')], { encoding: 'utf8' });
+    const list = (file) => run('harness-is-risk-path', [], dir, { HARNESS_RISK_LIST_FILE: join(dir, file) });
+    const r = list('list');
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'src/a/*\n!src/a/ok.ts\nsrc/pay/*\n');
     put(dir, 'empty', '# none\n');
-    assert.equal(spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'empty')], { encoding: 'utf8' }).stdout, '');
-    assert.equal(spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'gone')]).status, 2, 'missing list');
+    assert.equal(list('empty').stdout, '');
+    assert.equal(list('gone').status, 2, 'missing list');
+  });
+
+  test('is-risk-path: a changed file named --list is matched as a path, not a mode (#13)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', '*\n');
+    put(dir, 'notes', 'secret-entry\n');
+    let r = run('harness-is-risk-path', ['--list'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--list\n');
+    r = run('harness-is-risk-path', ['--list', 'notes'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--list\nnotes\n', 'both matched as paths, list contents not printed');
+    r = run('harness-is-risk-path', ['--list'], dir, { HARNESS_RISK_LIST_FILE: join(dir, 'notes') });
+    assert.equal(r.stdout, '--list\n', 'any argument means match mode, whatever the env var');
   });
 
   test('harness-config: a minVersion that is not X.Y.Z digits fails closed with 2 (#15)', () => {
