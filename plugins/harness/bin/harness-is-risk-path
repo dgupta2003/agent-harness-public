@@ -14,7 +14,7 @@ match() { # $1 = list file, rest = paths; uses $root
   local list="$1" line p rel skip g hit=1
   shift
   incl=(); excl=()
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do # a last line without \n counts too (#14)
     line="${line%%#*}"; line="${line//[[:space:]]/}"
     [ -z "$line" ] && continue
     if [ "${line:0:1}" = "!" ]; then excl+=("${line:1}"); else incl+=("$line"); fi
@@ -43,6 +43,8 @@ if [ "${1:-}" = "--self-check" ]; then
   match "$t" src/pay/ok.ts >/dev/null && fail "! excludes"
   match "$t" cfg.json >/dev/null || fail "strict block entries still match"
   match "$t" README.md >/dev/null && fail "no match exits 1"
+  printf "a/*\nsrc/x" > "$t"
+  match "$t" src/x >/dev/null || fail "last line without a newline counts"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0
