@@ -95,7 +95,8 @@ exists. The blocker label is `harness-config get backlog.blockerLabel`.
 
 ## Closing issues
 
-If the run resolves a tracked issue, the fix must auto-close it:
+If the run resolves a tracked issue, the fix must close it (GitHub auto-closes only on the default
+branch; on a non-default trunk the PM closes it by hand after the merge):
 - `Closes #NN` on its own line in the **commit body** and in the **PR body**
 - name the issue in the release note
 
