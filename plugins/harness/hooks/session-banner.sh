@@ -44,7 +44,9 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
         if (end < 0) { out += run; i = j; continue; }
         out += s.slice(i, end).replace(/\\\|/g, "|"); i = end;
       }
-      const c = [...out.trim()];
+      // Every Cc/Cf character (C0, DEL, C1, bidi, zero-width, BOM, tags), every default-ignorable
+      // one (variation selectors, fillers) and U+2028/U+2029 from a hostile log goes before the cut (#12).
+      const c = [...out.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu, "").trim()];
       console.log(c.length > 80 ? c.slice(0, 79).join("") + "…" : c.join(""));' 2>/dev/null)
   case "$last" in Phase|"") last="" ;; esac  # only the header row => nothing finished yet
 fi
