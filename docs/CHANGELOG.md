@@ -14,12 +14,14 @@ Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
 
 **New**
 - `harness-config doctor`: one `ok` / `warn` / `fail` line per setup check (config, required keys, `repo`, the
-  risk-path list, rules and steer files, `gh` sign-in, `minVersion`, a vendored `scripts/harness/` that drifted
+  risk-path list, the `guardWrite.steer` files, `gh` sign-in, `minVersion`, a vendored `scripts/harness/` that drifted
   from the plugin); exits non-zero on any `fail`. Bare `harness-config` and `--help` print the subcommands. (#10)
 - Session banner: warns when the merge gate is on and `repo` is empty (every merge would be refused). (#9)
 - `harness-worktree-gc --apply --quiet` (SessionStart): prints one line,
   `harness gc: removed N worktree(s), M branch(es)`, when it removed, pruned or deleted anything; silent
-  otherwise. Its non-quiet `removed N` also counts pruned stale entries. (#9)
+  otherwise. This replaces the old quiet output (`removed N; free disk: X GB` plus `deleted local branch` /
+  `deleted origin/…` lines), which only appeared when a worktree was removed; the new line also appears when only
+  stale entries were pruned or a branch was deleted. Its non-quiet `removed N` also counts pruned stale entries. (#9)
 
 **Fixes**
 - `harness-lane`: for npm, whether the main checkout's `node_modules` is current is decided by comparing
@@ -49,10 +51,11 @@ Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
 - After `claude plugin update`, run `harness-config doctor` in each project. Remove or fix any key it reports
   as unknown or wrongly typed; until then the harness fails closed there.
 - Projects that vendor `scripts/harness/` (the pre-push gate): re-copy `plugins/harness/bin/*` and
-  `package.json`. An older vendored copy rejects keys it does not know.
+  `package.json`. An older vendored copy still accepts keys and values the plugin now
+  rejects, so the pre-push gate and the plugin would disagree.
 - Projects that copied the example tripwire hook: replace its command with the one in
   `examples/.claude/settings.json`.
-- Anything that parsed the quiet gc output (it used to print nothing) now sees one line when gc acted.
+- Anything that parsed `harness-worktree-gc --quiet` output: the line format changed (see New).
 
 ## 0.5.8 — 2026-12-20
 - `harness-test-lock`: two runs could hold the lock at once on Ubuntu 26.04 (#5). Its `mkdir` (uutils coreutils
