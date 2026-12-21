@@ -17,7 +17,9 @@ Read only through `bin/harness-config`. Three states:
 Keys (required: `prefix`, `trunk`). The table is the whole schema: any other key, at the top level or inside
 one of the objects below (`commands`, `backlog`, `mergeGate`, `guardWrite`, `guardWrite.steer`, `retro`,
 `benchmark`, `advisor`, `visual`, `gc`, `banner`, `banner.status`), makes the config invalid (exit 2) with the
-closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects. A typo
+closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects. Editor or
+comment keys (`$schema`, `//`, `_comment`) are unknown keys too; a vendored `scripts/harness/` older than a key
+the project uses rejects it the same way, so re-copy it after upgrading. A typo
 would otherwise switch a feature (the merge gate) off without a word. The list lives in `SCHEMA` in
 `bin/harness-config`; add a key there and here together.
 
@@ -52,8 +54,9 @@ would otherwise switch a feature (the merge gate) off without a word. The list l
 | `minVersion` | none | project expects at least this plugin version: the plugin banner warns, and the committed `harness-tripwire` SessionStart hook warns when the plugin is missing, disabled or older |
 
 Setup check: `harness-config doctor` prints one `ok` / `warn` / `fail` line per check: the config (none: how
-to start, exit 3; invalid: the reason, exit 2), `repo` (warn when empty while `mergeGate.enabled`: every merge
-would be refused), the risk-path list exists and has globs, the configured `guardWrite.steer` files exist, `gh`
+to start, exit 3; invalid: the reason, exit 2), required keys, `repo` (warn when it is not `owner/name`, or empty
+while `mergeGate.enabled`: every merge would be refused), the risk-path list exists and has globs (warn on none or
+a bare `!`), the configured `guardWrite.steer` files exist, `gh`
 installed and signed in (warn only), the plugin version against `minVersion`, and whether a vendored
 `scripts/harness/` matches the plugin's `bin/` (warn on drift). Exit 1 when any line is `fail`, else 0.
 `harness-config` alone or `--help` prints the subcommands.

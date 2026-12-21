@@ -345,7 +345,7 @@ describe('smoke runs', () => {
       const r = doctor(dir);
       assert.equal(r.status, 0, r.stdout);
       assert.doesNotMatch(r.stdout, /^(warn|fail)/m);
-      for (const line of [/^ok {4}config: valid; prefix p, trunk t$/m, /^ok {4}repo: none \(merge gate off\)$/m,
+      for (const line of [/^ok {4}config: \.claude\/harness\.json is valid$/m, /^ok {4}required keys: prefix p, trunk t$/m, /^ok {4}repo: none \(merge gate off\)$/m,
         /^ok {4}riskPaths: 2 globs/m, /^ok {4}guardWrite\.steer\.risk: steer\.md$/m, /^ok {4}gh: signed in/m,
         new RegExp(`^ok {4}plugin: ${version.replace(/\./g, '\\.')} \\(minVersion 0\\.0\\.1\\)$`, 'm'),
         /^ok {4}scripts\/harness\/: matches/m])
@@ -365,6 +365,10 @@ describe('smoke runs', () => {
         assert.match(r.stdout, line);
       put(dir, '.claude/risk-paths', '# only comments\n');
       assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* no globs/m);
+      put(dir, '.claude/risk-paths', 'src/*\n!\n');
+      assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* bare "!"/m);
+      const odd = project({ config: { prefix: 'p', trunk: 't', repo: 'just-a-name' } });
+      assert.match(doctor(odd).stdout, /^warn {2}repo: "just-a-name" is not owner\/name/m);
     });
 
     test('no gh: a warning, not a failure', () => {

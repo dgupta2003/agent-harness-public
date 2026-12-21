@@ -6,6 +6,7 @@
 //           otherwise switch a feature off silently), a non-object where SCHEMA has an object, or a
 //           *.since that is not a real YYYY-MM-DD date or "": callers fail closed.
 //   exit 0  value(s) printed.
+// Also: exit 1 when `doctor` found a fail, 64 on bad usage.
 // Usage: see USAGE below (`harness-config --help`).
 import { readFileSync, existsSync, readdirSync, realpathSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -245,9 +246,12 @@ function doctor(root) {
     process.exit(2);
   }
   const c = r.config;
-  say('ok', `config: valid; prefix ${c.prefix}, trunk ${c.trunk}`);
+  say('ok', 'config: .claude/harness.json is valid');
+  say('ok', `required keys: prefix ${c.prefix}, trunk ${c.trunk}`);
 
-  if (c.repo) say('ok', `repo: ${c.repo}`);
+  if (c.repo && !/^[\w.-]+\/[\w.-]+$/.test(c.repo))
+    say('warn', `repo: ${JSON.stringify(c.repo)} is not owner/name: the merge gate will refuse every merge`);
+  else if (c.repo) say('ok', `repo: ${c.repo}`);
   else if (c.mergeGate.enabled)
     say('warn', 'repo: empty while mergeGate.enabled: every merge will be refused. Set "repo": "owner/name" ' +
       '(or a GitHub origin remote)');
@@ -260,7 +264,7 @@ function doctor(root) {
   else {
     const globs = list.split('\n').map((l) => l.replace(/#.*/, '').replace(/\s/g, '')).filter(Boolean);
     const empty = globs.filter((g) => g === '!');
-    if (empty.length) say('fail', `riskPaths: ${c.riskPaths} has a bare "!" line (an empty exclusion)`);
+    if (empty.length) say('warn', `riskPaths: ${c.riskPaths} has a bare "!" line (an empty exclusion)`);
     else if (!globs.length) say('warn', `riskPaths: ${c.riskPaths} has no globs: no file is a risk path`);
     else say('ok', `riskPaths: ${globs.length} globs in ${c.riskPaths}`);
   }
