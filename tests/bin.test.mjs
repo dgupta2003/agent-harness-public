@@ -431,6 +431,14 @@ describe('smoke runs', () => {
       assert.match(r.stdout, /^ok {4}riskPaths: 1 globs/m, "a last line without a newline counts in doctor too");
     });
 
+    test('control characters in a config error print escaped on get stderr (#13)', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', 'k\u001b[2J\u009b': 1 } });
+      const r = run('harness-config', ['get', 'trunk'], dir);
+      assert.equal(r.status, 2, r.stderr);
+      assert.doesNotMatch(r.stderr, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+      assert.match(r.stderr, /\\x1b\[2J\\x9b/);
+    });
+
     test('gh that hangs: a timeout warning, not a hang (#13)', () => {
       const dir = project();
       put(dir, '.claude/risk-paths', 'src/*\n');
