@@ -106,7 +106,8 @@ if the commit already exists without it, say so plainly so the PM can amend.
 
 Your Bash access is for `gh issue` (list / view / create / comment / edit / close), `harness-config`,
 `harness-scenario-check`, `harness-gen-context` and read-only inspection **only**. Never run git
-write commands (`commit`, `push`, `merge`), never `gh pr merge`, never a deploy, migration, or any database command.
+write commands (`commit`, `push`, `merge`), never `gh pr merge`, never a deploy, migration, or any
+database command.
 
 ## Report back
 Confirm which sections of the context log you edited, list every issue you filed or commented on with

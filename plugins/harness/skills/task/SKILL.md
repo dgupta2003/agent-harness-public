@@ -157,7 +157,10 @@ Triage the output like review findings. A BLOCKER becomes a loop-back to harness
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
 Hold any checkpoint 3 commit that touches only docs for the single final push (see Final head).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as
-`<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own line). If it is unavailable, post
+`<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own
+line). The `<sha>` is the PR's pushed head (`gh pr view <PR> --json headRefOid`), not a local HEAD
+holding unpushed docs commits; `harness-marker` refuses the latter, and the docs-only carry (Final
+head) covers the final push. If it is unavailable, post
 `<!-- <mp>:advisor <sha> --> skipped: <why>`. merge-gate needs one of the two on the head; on risk paths only a
 real (non-skipped) advisor marker counts.
 
@@ -256,7 +259,8 @@ On risk paths, first get an automated baseline: dispatch a subagent with the out
 only (exploitable vulnerabilities: injection, authz/authn bypass, secrets, unsafe input or
 deserialization; each with severity and confidence; no false-positive noise). Never run the built-in
 `/security-review` as is: it diffs against `origin/HEAD`, which embeds unrelated history when the
-trunk is not the default branch. Then delegate to the **harness:security** subagent for the project-specific invariants (`.claude/rules/security.md`). Pass
+trunk is not the default branch. Then delegate to the **harness:security** subagent for the
+project-specific invariants (`.claude/rules/security.md`). Pass
 it the branch + changed files.
 Triage every finding by tag (Finding triage): each `breaks:` loops back before continuing, and the
 security floor makes any HIGH finding a `breaks:`. A `gap:` Owner call pauses the auto-advance. Post the summary on the PR under
@@ -272,7 +276,8 @@ path, since the spec's owner decisions override raw source files. For "does it r
 (how to start it: `.claude/rules/qa.md`; the `run` skill if available). QA re-runs the Stage 1 sibling
 grep on the final diff (for every raw or unfiltered read, tracing the rows by caller into each
 imported helper, 1-2 hops, not grepping the field name per file) and confirms the risk-path
-failing-first test exists. Run any runtime probe `.claude/rules/qa.md` requires for the paths this PR touches.
+failing-first test exists. Run any runtime probe `.claude/rules/qa.md` requires for the paths this
+PR touches.
 **UI changes: score the screens.** If the diff changes anything a user sees (pages, components,
 styles), you (the PM; harness:qa is read-only) run `/harness:visual-pass` on every changed screen at
 the configured widths (`visual.widths`) and paste its scorecard into the qa marker. A failed measured
@@ -332,9 +337,9 @@ body and stays open on the issue. Don't close on prose.
 Present a readiness summary: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
 docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the head, or its skipped form off risk
 paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
-checked), plus any outstanding manual ops steps and the issue numbers this branch resolves (`Closes #NN` in the
-merge commit; on a non-default trunk it won't auto-close, so you close it by hand after the merge).
-Then tell the user the branch is ready for manual review and merge.
+checked), plus any outstanding manual ops steps and the issue numbers this branch resolves
+(`Closes #NN` in the merge commit; on a non-default trunk it won't auto-close, so you close it by
+hand after the merge). Then tell the user the branch is ready for manual review and merge.
 **Do not merge**: leave that to the user.
 
 After they merge, verify the issue actually closed: `gh issue view NN --json state`. It stays open when

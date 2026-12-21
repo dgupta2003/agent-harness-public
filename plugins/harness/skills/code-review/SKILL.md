@@ -27,7 +27,8 @@ To do this, follow these steps precisely:
 3. Drop any finding that matches the false-positive list below. An untagged finding counts as `breaks:`. `/harness:code-review` does not emit `unrelated:`: pre-existing and out-of-diff defects are dropped here and surface from Stages 2–4 instead. A `gap:` finding is kept when it is a real case of this feature that the proposal's Scenarios don't cover.
 4. Finally, post the comment with `harness-marker <PR> code-review --body-file /dev/stdin` and a
    heredoc (or a file). The body has no marker line: `harness-marker` refuses a body containing
-   `<!-- <mp>:` and adds the marker as the first line itself. When writing your comment, keep in mind to:
+   `<!-- <mp>:` and adds the marker as the first line itself. When writing your comment, keep in
+   mind to:
    a. Keep your output brief
    b. Avoid emojis
    c. Link and cite relevant code, files, and URLs
@@ -50,7 +51,8 @@ Notes:
 - Use `gh` to interact with Github (eg. to fetch a pull request, or to create inline comments), rather than web fetch
 - Make a todo list first
 - You must cite and link each bug (eg. if referring to a CLAUDE.md, you must link it)
-- For your final comment, follow the following format precisely (assuming for this example that you found 3 issues; the body only, `harness-marker` adds the marker line):
+- For your final comment, follow the following format precisely (assuming for this example that you
+  found 3 issues; the body only, `harness-marker` adds the marker line):
 
 ---
 
