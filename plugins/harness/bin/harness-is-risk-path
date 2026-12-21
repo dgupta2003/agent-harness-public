@@ -24,9 +24,13 @@ match() { # $1 = list file, rest = paths; uses $root
   local list="$1" line p rel skip g hit=1
   shift
   incl=(); excl=()
+  # A here-doc, not process substitution: that is a syntax error in bash POSIX mode (#32).
   while IFS= read -r line; do
+    [ -n "$line" ] || continue # an empty list gives one empty line here
     if [ "${line:0:1}" = "!" ]; then excl+=("${line:1}"); else incl+=("$line"); fi
-  done < <(parse "$list")
+  done <<EOF
+$(parse "$list")
+EOF
 
   for p in "$@"; do
     rel="${p#"$root"/}"
@@ -62,6 +66,8 @@ if [ "${1:-}" = "--self-check" ]; then
   printf "a/*\nsrc/x" > "$t"
   match "$t" src/x >/dev/null || fail "last line without a newline counts"
   [ "$(HARNESS_RISK_LIST_FILE="$t" bash "$0")" = "$(printf 'a/*\nsrc/x')" ] || fail "HARNESS_RISK_LIST_FILE prints the entries"
+  printf '# none\n' > "$t"
+  match "$t" x >/dev/null && fail "an empty list matches nothing"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0

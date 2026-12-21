@@ -19,7 +19,7 @@ one of the objects below (`commands`, `backlog`, `mergeGate`, `guardWrite`, `gua
 `benchmark`, `advisor`, `visual`, `gc`, `banner`, `banner.status`), makes the config invalid (exit 2) with the
 closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects, and every
 other value must have its type: `mergeGate.enabled` and `benchmark.required` booleans, `backlog.tracker` a number or
-string, the list keys arrays whose elements have their type too (`widths` numbers, `scenarioTests` objects; `stages`, `block`,
+string, the list keys arrays whose elements have their type too (`widths` numbers, `scenarioTests` objects with a string `root` and a `pattern` that compiles as a regex; `stages`, `block`,
 `paths`, `staleWatch`, `docsPaths`, `regenerable` strings, so `stages: [null, 1]` is exit 2), the rest strings (`mergeGate.enabled: "yes"` is exit 2, not a gate that stays off). Editor or
 comment keys (`$schema`, `//`, `_comment`) are unknown keys too; a vendored `scripts/harness/` older than a key
 the project uses rejects it the same way, so re-copy it after upgrading. A typo
@@ -61,7 +61,7 @@ to start, exit 3; invalid: the reason, exit 2), required keys, `repo` (warn when
 while `mergeGate.enabled`: every merge would be refused), the risk-path list exists and has globs, counted by
 `harness-is-risk-path` run with no arguments and `HARNESS_RISK_LIST_FILE` set (the matcher's own parser; warn on none or a bare `!`), the configured
 `guardWrite.steer` files exist, `gh` installed and signed in (warn only; a check still running after 5 s warns), the plugin version against `minVersion`, and whether a vendored
-`scripts/harness/` matches the plugin's `bin/` (warn on drift). Control characters in printed values, and in the config error text every subcommand prints, show as `\xNN`; bidi and line/paragraph separators (U+200E/F, U+202A–E, U+2066–9, U+2028/9) as `\uXXXX`.
+`scripts/harness/` matches the plugin's `bin/` (warn on drift; ok when it is a symlink to this `bin/`). When the risk list cannot be parsed, the fail line names why: no `bash` on PATH, an older `harness-is-risk-path` beside a vendored `harness-config` (re-copy `bin/*`), or a list it could not read. A required key that is miscased or misspelt (`Trunk`) is named in the `missing` error. Control characters in printed values, and in the config error text every subcommand prints, show as `\xNN`; bidi marks, line/paragraph separators and invisible characters (U+061C, U+180E, U+200B–F, U+202A–E, U+2028/9, U+2060–4, U+2066–9, U+FEFF) as `\uXXXX`; a backslash prints doubled (`\\`), so it never reads as an escape.
 Exit 1 when any line is `fail`, else 0.
 `harness-config` alone or `--help` prints the subcommands.
 
