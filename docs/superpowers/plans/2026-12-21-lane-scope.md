@@ -36,7 +36,7 @@
 **Interfaces:**
 - Produces: assertions Task 2 must satisfy.
 
-- [ ] **Step 1: Write the failing test** `tests/skill-wording.test.mjs`, one `test()` per file, reading each file with `readFileSync` from `plugins/harness/`:
+- [ ] **Step 1: Write the failing test** `tests/skill-wording.test.mjs` (as shipped it has more tests than listed here, added in review rounds; the file is the source of truth), reading each file with `readFileSync` from `plugins/harness/`:
   - `skills/task/SKILL.md` Stage 0 section (text between `## Stage 0` and `## Stage 1`) matches `/\*\*Scope\*\*/` and `/\*\*Must not change\*\*/`.
   - `skills/task/SKILL.md` checkpoint 3 question matches `/outside the stated Scope/` and `/Must not change/`.
   - `skills/task/finding-tags.md` matches `/outside (the )?Scope.*breaks/s` and `/gate, stage or process/`.

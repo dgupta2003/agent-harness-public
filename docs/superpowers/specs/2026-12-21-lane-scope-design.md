@@ -58,8 +58,7 @@ gate works, a different feature (out of scope).
 - Approach A (maintainer, 2026-12-21).
 
 ## My calls (builder may revisit)
-- Security floor still applies to the PR's own diff. A security hole found outside scope is an Issue
-  (HIGH goes straight to the maintainer), not a fix in this PR.
+- ~~Security floor still applies to the PR's own diff.~~ Struck: see Amendments.
 - Must-not-change lists the neighbouring behaviour a reviewer can actually check, a handful of lines,
   not an exhaustive inventory.
 
@@ -76,3 +75,6 @@ gate works, a different feature (out of scope).
   the fixed pattern are in Scope; an Owner-approved gap widens Scope (Scope line updated); a fix that needs a
   gate change stops and asks the Owner; the PR body repeats the Scope lines; an advisor finding of an
   out-of-Scope change is a BLOCKER.
+- 2026-12-21 (spiral breaker after review rounds 3-4): the specific exceptions (siblings, advisor floor
+  exception, lane floor line) are replaced by one precedence line: where the Scope rule and an existing rule
+  disagree (Security floor, HIGH loop-back, sibling search, gap:), the existing rule wins.
