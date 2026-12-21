@@ -19,7 +19,7 @@ test('task skill: checkpoint 3 asks about Scope', () => {
   const s = read('skills/task/SKILL.md');
   assert.match(s, /outside the stated Scope/);
   assert.match(s, /Must not change item/);
-  assert.match(s, /outside Scope or a Must not change item is a BLOCKER/);
+  assert.match(s, /outside Scope or a Must not change item is a BLOCKER, except a fix the Security floor or HIGH loop-back requires/);
   assert.doesNotMatch(s, /out-of-Scope answer is `breaks:`/);
 });
 
@@ -55,6 +55,7 @@ test('code review: reviewer b checks Must not change', () => {
   assert.match(b, /Must not change/);
   assert.match(b, /`breaks:`/);
   assert.match(b, /in addition to/);
+  assert.match(b, /If no spec exists and the PR body has no Scope line/);
 });
 
 test('qa agent walks Must not change', () => {
