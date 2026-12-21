@@ -614,6 +614,17 @@ describe('session-banner', () => {
     mkdirSync(join(dir, 'scripts', 'harness'), { recursive: true });
     writeFileSync(join(dir, 'scripts', 'harness', 'harness-tripwire'), 'console.log("ran"); process.exit(3)');
     assert.deepEqual(await run().then((r) => [r.status, r.stdout]), [3, 'ran\n'], 'vendored: runs, keeps its status');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it('last done: a huge row of unmatched backtick runs does not stall the banner', async () => {
+    let cell = '';
+    for (let i = 1; i < 2600; i++) cell += '`'.repeat(i) + 'x';
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-huge', { banner: { status: { heading: 'Status' } } }, log);
+    const t0 = Date.now();
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.ok(Date.now() - t0 < 4000, `banner took ${Date.now() - t0} ms`);
+    assert.match(out, /last done: `x``x```x.*… \| branch:/);
   });
   it('#8: without banner.status the banner names no phase (no guessing)', async () => {
     const p = bannerProject('banner-nostatus', {}, LOG);

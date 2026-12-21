@@ -66,17 +66,19 @@ describe('harness-worktree-gc --apply --quiet (SessionStart) says what it remove
       ].join('\n'),
       { mode: 0o755 },
     );
-    const gc = (...a) =>
+    const gcWith = (pre, ...a) =>
       spawnSync(process.execPath, [join(BIN, 'harness-worktree-gc'), ...a], {
         cwd: root,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: root },
+        env: { ...process.env, PATH: `${pre}${fake}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: root },
       });
+    const gc = (...a) => gcWith('', ...a);
     const lane = (name) => {
       g(root, 'worktree', 'add', '-q', '-b', name, join(root, '.claude', 'worktrees', name));
       g(root, 'push', '-q', 'origin', name);
     };
-    return { root, g, gc, lane };
+    const listed = () => g(root, 'worktree', 'list', '--porcelain').split('\n\n').length;
+    return { t, root, g, gc, gcWith, lane, listed };
   };
 
   it('nothing removed: no output at all', () => {
@@ -106,12 +108,41 @@ describe('harness-worktree-gc --apply --quiet (SessionStart) says what it remove
   });
 
   it('--quiet without --apply removes nothing and says nothing', () => {
-    const { root, gc, lane } = setup();
+    const { root, gc, lane, listed } = setup();
     lane('feat-c');
     rmSync(join(root, '.claude', 'worktrees', 'feat-c'), { recursive: true, force: true });
     const r = gc('--quiet', '--after-merge');
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, '');
+    assert.equal(listed(), 2, 'the stale entry is still listed');
+  });
+
+  it('non-quiet --apply counts a pruned stale entry in removed N', () => {
+    const { root, gc, lane } = setup();
+    lane('feat-d');
+    rmSync(join(root, '.claude', 'worktrees', 'feat-d'), { recursive: true, force: true });
+    const r = gc('--apply');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^removed 1; free disk: /m);
+  });
+
+  it('the prune still runs when counting worktrees fails', () => {
+    const { t, root, gcWith, lane, listed } = setup();
+    lane('feat-e');
+    rmSync(join(root, '.claude', 'worktrees', 'feat-e'), { recursive: true, force: true });
+    // git whose `worktree list` works once (the main listing) and then fails (the counts).
+    const wrap = join(t, 'gitwrap');
+    mkdirSync(wrap);
+    const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(
+      join(wrap, 'git'),
+      `#!/usr/bin/env bash\nif [ "$1 $2" = "worktree list" ]; then\n  [ -e "${wrap}/once" ] && exit 1\n  touch "${wrap}/once"\nfi\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const r = gcWith(`${wrap}:`, '--apply', '--quiet');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '', 'an uncountable prune is not reported');
+    assert.equal(listed(), 1, 'but the stale entry was pruned');
   });
 });
 
