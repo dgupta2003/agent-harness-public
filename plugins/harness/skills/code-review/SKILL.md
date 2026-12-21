@@ -15,7 +15,7 @@ Provide a code review for the given pull request: `$ARGUMENTS`.
 
 To do this, follow these steps precisely:
 
-1. Run `harness-config get markerPrefix` (call it `<mp>`; exit 3 means the project has no harness config: say so and stop; exit 2: report and stop) and `harness-config get repo`. Run `gh pr view <PR> --json body,headRefOid` and `gh pr diff <PR>`. Parse `dev=` (`sonnet` or `opus`, the model the developer ran on) from the arguments.
+1. Run `harness-config get markerPrefix` (call it `<mp>`; exit 3 means the project has no harness config: say so and stop; exit 2: report and stop) and `harness-config get repo`. Run `gh pr view <PR> --json number,body,headRefOid` and `gh pr diff <PR>`. Parse `dev=` (`sonnet` or `opus`, the model the developer ran on) from the arguments.
 2. Launch 3 parallel agents to independently code review the change. Each returns a list of issues and the reason each issue was flagged (eg. CLAUDE.md adherence, bug, historical git context, spec fidelity). Give every agent these two lines verbatim:
    - Start every finding with one tag, `breaks:`, `gap:`, `unrelated:` or `nit:` (rules: `$(harness-config plugin-root)/skills/task/finding-tags.md`).
    - Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sha>:<path>`, `git diff`, `gh pr diff`.
@@ -27,7 +27,7 @@ To do this, follow these steps precisely:
 3. Drop any finding that matches the false-positive list below. An untagged finding counts as `breaks:`. `/harness:code-review` does not emit `unrelated:`: pre-existing and out-of-diff defects are dropped here and surface from Stages 2–4 instead. A `gap:` finding is kept when it is a real case of this feature that the proposal's Scenarios don't cover.
 4. Finally, post the comment with `harness-marker <PR> code-review --body-file /dev/stdin` and a
    heredoc with a quoted delimiter (`<<'EOF'`: review bodies are full of backticks, which an unquoted
-   heredoc would run). Pass the PR number (from step 1's `gh pr view`), not a URL. The body has no
+   heredoc would run). Pass the PR `number` (from step 1's `gh pr view`), not a URL. The body has no
    marker line: `harness-marker` refuses a body containing
    `<!-- <mp>:` and adds the marker as the first line itself. When writing your comment, keep in
    mind to:
