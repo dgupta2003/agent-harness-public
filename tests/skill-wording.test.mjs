@@ -1,5 +1,5 @@
 // Pins the scope wording ("Scope" / "Must not change") across the task pipeline, its "existing rule wins"
-// precedence, and the existing tag rules it must not disturb. Prose drifts silently; this makes a removal fail CI (#11, in part).
+// precedence, and the existing tag rules it must not disturb. Prose drifts silently; this makes a removal fail CI (#11). Also pins the #21 routes for out-of-Scope polish and in-Scope pre-existing defects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,4 +77,37 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /ask the orchestrator/);
   assert.match(s2, /a fix or question that changes a gate, stage or process: ask the orchestrator/);
   assert.match(s2, /a gate change always asks first/);
+});
+
+// #11: instructions whose silent removal broke the pipeline before.
+test('task skill: Stage 6 pushes held docs-only commits in one push (#11)', () => {
+  const s6 = read('skills/task/SKILL.md').slice(read('skills/task/SKILL.md').indexOf('## Stage 6'));
+  assert.match(s6, /push the held docs-only commits \(Final head\) in one push/);
+});
+
+test('task skill: Stage 2 security baseline is trunk-scoped (#11)', () => {
+  const s2 = between(read('skills/task/SKILL.md'), '## Stage 2', '## Stage 3');
+  assert.ok(s2.includes('git diff origin/<trunk>...<branch>'));
+});
+
+test('task skill: advisor marker sha is the pushed head (#11)', () => {
+  const adv = between(read('skills/task/SKILL.md'), '**Advisor (checkpoints', '## Stage 0');
+  assert.match(adv, /The `<sha>` is the PR's pushed head/);
+});
+
+test('code review: comment is posted via harness-marker --body-file (#11)', () => {
+  const s4 = between(read('skills/code-review/SKILL.md'), '4. Finally', 'Examples of false positives');
+  assert.ok(s4.includes('harness-marker <PR> code-review --body-file /dev/stdin'));
+});
+
+// #21: one stated route for each case.
+test('finding tags: out-of-Scope polish is nit, in-Scope pre-existing defect on a changed line is breaks (#21)', () => {
+  const s = read('skills/task/finding-tags.md');
+  assert.match(s, /Polish outside Scope is `nit:`, not `unrelated:`/);
+  assert.match(s, /A pre-existing defect inside Scope on a line this PR changes is `breaks:`: fixed in this PR/);
+});
+
+test('code review: step 3 drops out-of-Scope improvements consistently with finding-tags (#21)', () => {
+  const s3 = between(read('skills/code-review/SKILL.md'), '3. Drop any finding', '4. Finally');
+  assert.match(s3, /pre-existing and out-of-diff defects and out-of-Scope improvements \(finding-tags\.md's `unrelated:`\) are dropped here/);
 });
