@@ -595,6 +595,21 @@ describe('session-banner', () => {
       ['## Status', '', '| Item | Status |', '|---|---|', `| ${short} | done |`, ''].join('\n'));
     assert.match((await banner(p2, { FAKE_TOTAL: '1' })).stdout, new RegExp(`last done: ${short} \\| branch:`));
   });
+  it('last done: control characters (ESC, \\r, U+2028/U+2029) are stripped before the cut (#12)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const bad = /[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]/;
+    const lastDone = (out) => out.split('\n').find((l) => l.includes('last done:'));
+    const p = bannerProject('banner-ctrl', status, row('\x1b[31mred\x1b[0m fix\r done\u2028 here\u2029\x07'));
+    const line = lastDone((await banner(p, { FAKE_TOTAL: '1' })).stdout);
+    assert.match(line, /last done: \[31mred\[0m fix done here \| branch:/);
+    assert.doesNotMatch(line, bad);
+    const visible = 'y'.repeat(79);
+    const p2 = bannerProject('banner-ctrl-cut', status, row(`${visible.slice(0, 40)}\x1b\r\u2028\u2029\x1b\x1b${visible.slice(40)}`));
+    const line2 = lastDone((await banner(p2, { FAKE_TOTAL: '1' })).stdout);
+    assert.match(line2, new RegExp(`last done: ${visible} \\| branch:`));
+    assert.doesNotMatch(line2, bad);
+  });
   it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
     const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
     const out = (await banner(p, { FAKE_LIST: '1' })).stdout;
