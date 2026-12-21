@@ -19,8 +19,8 @@ Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
 - Session banner: warns when the merge gate is on and `repo` is empty (every merge would be refused). (#9)
 - `harness-worktree-gc --apply --quiet` (SessionStart): prints one line,
   `harness gc: removed N worktree(s), M branch(es)`, when it removed, pruned or deleted anything; silent
-  otherwise. This replaces the old quiet output (`removed N; free disk: X GB` plus `deleted local branch` /
-  `deleted origin/…` lines), which only appeared when a worktree was removed; the new line also appears when only
+  otherwise. This replaces the old quiet output (a `removed <name> (<branch>)` line per worktree,
+  `deleted local branch` / `deleted origin/…` lines and `removed N; free disk: X GB`), which only appeared when a worktree was removed; the new line also appears when only
   stale entries were pruned or a branch was deleted. Its non-quiet `removed N` also counts pruned stale entries. (#9)
 
 **Fixes**
@@ -48,10 +48,11 @@ Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
   `harness-gen-context` after.
 
 **Upgrading**
-- After `claude plugin update`, run `harness-config doctor` in each project. Remove or fix any key it reports
+- After `claude plugin update`, run `harness-config doctor` in each project, from a Claude Code session (the
+  plugin's `bin/` is on the Bash tool's PATH there, not in a plain terminal). Remove or fix any key it reports
   as unknown or wrongly typed; until then the harness fails closed there.
-- Projects that vendor `scripts/harness/` (the pre-push gate): re-copy `plugins/harness/bin/*` and
-  `package.json`. An older vendored copy still accepts keys and values the plugin now
+- Projects that vendor `scripts/harness/` (the pre-push gate): re-copy the plugin's `bin/*` and
+  `package.json` (`doctor` prints the exact `cp` command when the copy has drifted). An older vendored copy still accepts keys and values the plugin now
   rejects, so the pre-push gate and the plugin would disagree.
 - Projects that copied the example tripwire hook: replace its command with the one in
   `examples/.claude/settings.json`.
