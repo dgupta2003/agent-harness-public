@@ -104,10 +104,12 @@ test('code review: comment is posted via harness-marker --body-file (#11)', () =
 test('finding tags: out-of-Scope polish is nit, in-Scope pre-existing defect on a changed line is breaks (#21)', () => {
   const s = read('skills/task/finding-tags.md');
   assert.match(s, /Polish outside Scope is `nit:`, not `unrelated:`/);
-  assert.match(s, /A pre-existing defect inside Scope on a line this PR changes is `breaks:`: fixed in this PR/);
+  assert.match(s, /A pre-existing defect inside Scope \(one the Scope line covers\) on a line this PR changes is `breaks:`: fixed in this PR \(Stages 2-4 and the PM raise it; `\/harness:code-review` drops it\)/);
+  assert.match(s, /\| `nit:` \| Polish, including polish outside Scope \|/);
 });
 
 test('code review: step 3 drops out-of-Scope improvements consistently with finding-tags (#21)', () => {
   const s3 = between(read('skills/code-review/SKILL.md'), '3. Drop any finding', '4. Finally');
-  assert.match(s3, /pre-existing and out-of-diff defects and out-of-Scope improvements \(finding-tags\.md's `unrelated:`\) are dropped here/);
+  assert.match(s3, /non-polish out-of-Scope improvements are dropped here/);
+  assert.match(s3, /`breaks:` for a pre-existing defect inside Scope on a changed line/);
 });
