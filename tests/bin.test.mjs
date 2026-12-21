@@ -625,6 +625,7 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     r = run('harness-is-risk-path', ['x'], gone);
     assert.equal(r.status, 2);
     assert.doesNotMatch(r.stderr, /[\u061c\u200b]/);
+    assert.ok(r.stderr.includes("gone\\342\\200\\213\\330\\234\\\\x.txt"), `the matcher's %q form: octal bytes, backslash doubled: ${r.stderr}`);
   });
 
   test('scenarioTests elements need string root and a pattern that compiles (#30)', () => {
@@ -639,6 +640,9 @@ describe('config and matcher follow-ups (#29-#33)', () => {
       assert.equal(r.status, 2, JSON.stringify(st));
       assert.ok(r.stderr.includes(msg), `${JSON.stringify(st)}: ${r.stderr}`);
     }
+    const sc = run('harness-scenario-check', [], project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{}] } }));
+    assert.equal(sc.status, 2, sc.stderr);
+    assert.ok(sc.stderr.includes('scenarioTests[0] must have'), sc.stderr);
     const ok = project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{ root: 'e2e', pattern: '\\.spec\\.ts$' }] } });
     assert.equal(run('harness-config', ['get', 'trunk'], ok).status, 0);
   });
@@ -646,7 +650,7 @@ describe('config and matcher follow-ups (#29-#33)', () => {
   test('a miscased required key gets a did-you-mean; exit stays 2 (#29)', () => {
     const r = run('harness-config', ['get', 'prefix'], project({ config: { prefix: 'p', Trunk: 't' } }));
     assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /missing trunk \(did you mean trunk, not "Trunk"\?\)/);
+    assert.match(r.stderr, /missing trunk \(found "Trunk": did you mean trunk\?\)/);
     const none = run('harness-config', ['get', 'prefix'], project({ config: { prefix: 'p' } }));
     assert.doesNotMatch(none.stderr, /did you mean/);
   });

@@ -68,6 +68,7 @@ if [ "${1:-}" = "--self-check" ]; then
   [ "$(HARNESS_RISK_LIST_FILE="$t" bash "$0")" = "$(printf 'a/*\nsrc/x')" ] || fail "HARNESS_RISK_LIST_FILE prints the entries"
   printf '# none\n' > "$t"
   match "$t" x >/dev/null && fail "an empty list matches nothing"
+  match "$t.gone" x >/dev/null; [ $? = 2 ] || fail "a list that cannot be read mid-match is 2, not no-match"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0
