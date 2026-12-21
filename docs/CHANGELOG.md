@@ -6,7 +6,7 @@
   is now the lock, created with bash noclobber (`O_EXCL`); the directory is only its container. A lock directory
   with no pid file is now free rather than held; an empty pid file older than 60 s is stale, as before. New test:
   a stat-then-mkdir `mkdir` on `PATH` must still serialize two runs.
-- `harness-test-lock`: a lock path that is a file, not a directory, now exits 73 at once (it would otherwise wait).
+- `harness-test-lock`: a lock path that is a file or a dangling symlink now exits 73 at once, instead of waiting.
 - Upgrading: while a 0.5.7 and a 0.5.8 run share a machine, a 0.5.8 run can take the lock in the microseconds
   between a 0.5.7 run's `mkdir` and its pid write (the old race); it goes away once every caller is on 0.5.8.
 

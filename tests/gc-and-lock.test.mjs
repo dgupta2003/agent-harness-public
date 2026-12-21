@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,7 +74,7 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock), 'lock released');
   });
 
-  it('a lock dir with no pid file is free; a lock path that is a file fails fast (#5)', async () => {
+  it('a lock dir with no pid file is free; a lock path that is a file or dangling symlink fails fast (#5)', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');
     mkdirSync(lock); // what a crashed 0.5.7 holder leaves
@@ -85,6 +85,10 @@ describe('harness-test-lock (#14)', () => {
     writeFileSync(lock, '');
     const f = await lockRun(lock, 'exit 0');
     assert.equal(f.status, 73, f.err);
+    rmSync(lock);
+    symlinkSync(join(t, 'nowhere'), lock); // dangling
+    const s = await lockRun(lock, 'exit 0');
+    assert.equal(s.status, 73, s.err);
   });
 
   it('a lock held by a dead pid is taken over; a failing command still releases', async () => {
