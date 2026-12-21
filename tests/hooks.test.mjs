@@ -11,6 +11,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -573,6 +574,57 @@ describe('session-banner', () => {
     const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
     assert.match(out, /last done: Visual pass audit cwd fix \(#1234, closes #1218\)/);
     assert.doesNotMatch(out, /phase: 40/);
+  });
+  it('last done: an escaped \\| or a | in a code span stays in the cell', async () => {
+    const log = [
+      '## Status', '', '| Item | Status |', '|---|---|',
+      '| fix a \\| b in `x|y` and ``p`|q`` | done |', '',
+    ].join('\n');
+    const p = bannerProject('banner-pipes', { banner: { status: { heading: 'Status' } } }, log);
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.match(out, /last done: fix a \| b in `x\|y` and ``p`\|q`` \| branch:/);
+  });
+  it('last done: a long cell is cut at 80 characters and marked with …', async () => {
+    const cell = 'é'.repeat(100);
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-long', { banner: { status: { heading: 'Status' } } }, log);
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.match(out, new RegExp(`last done: ${'é'.repeat(79)}… \\| branch:`));
+    const short = 'x'.repeat(80);
+    const p2 = bannerProject('banner-80', { banner: { status: { heading: 'Status' } } },
+      ['## Status', '', '| Item | Status |', '|---|---|', `| ${short} | done |`, ''].join('\n'));
+    assert.match((await banner(p2, { FAKE_TOTAL: '1' })).stdout, new RegExp(`last done: ${short} \\| branch:`));
+  });
+  it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
+    const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
+    const out = (await banner(p, { FAKE_LIST: '1' })).stdout;
+    assert.equal(out.match(/every merge will be refused until `repo` is set/g)?.length, 1, out);
+    assert.match(out, /\.claude\/harness\.json/);
+    const ok = bannerProject('banner-repo', {}, undefined);
+    assert.doesNotMatch((await banner(ok, { FAKE_TOTAL: '1' })).stdout, /merge will be refused/);
+    const off = bannerProject('banner-gate-off', { repo: undefined, mergeGate: { enabled: false } }, undefined);
+    assert.doesNotMatch((await banner(off, { FAKE_LIST: '1' })).stdout, /merge will be refused/);
+  });
+  it('examples: the tripwire hook is a silent no-op until scripts/harness/ is vendored', async () => {
+    const settings = join(PLUGIN, '..', '..', 'examples', '.claude', 'settings.json');
+    const cmd = JSON.parse(readFileSync(settings, 'utf8')).hooks.SessionStart[0].hooks[0].command;
+    const dir = mkdtempSync(join(tmpdir(), 'trip ex-'));
+    const run = () => exec('sh', ['-c', cmd], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    assert.deepEqual(await run().then((r) => [r.status, r.stdout, r.stderr]), [0, '', '']);
+    mkdirSync(join(dir, 'scripts', 'harness'), { recursive: true });
+    writeFileSync(join(dir, 'scripts', 'harness', 'harness-tripwire'), 'console.log("ran"); process.exit(3)');
+    assert.deepEqual(await run().then((r) => [r.status, r.stdout]), [3, 'ran\n'], 'vendored: runs, keeps its status');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it('last done: a huge row of unmatched backtick runs does not stall the banner', async () => {
+    let cell = '';
+    for (let i = 1; i < 2600; i++) cell += '`'.repeat(i) + 'x';
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-huge', { banner: { status: { heading: 'Status' } } }, log);
+    const t0 = Date.now();
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.ok(Date.now() - t0 < 4000, `banner took ${Date.now() - t0} ms`);
+    assert.match(out, /last done: `x``x```x.*… \| branch:/);
   });
   it('#8: without banner.status the banner names no phase (no guessing)', async () => {
     const p = bannerProject('banner-nostatus', {}, LOG);

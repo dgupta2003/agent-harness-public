@@ -2,7 +2,8 @@
 # SessionStart hook.
 #
 # Surface where we are, what branch we're on, whether the generated context fragments
-# have gone stale, and what's open in the backlog — the things every cold session
+# have gone stale, whether the merge gate is on with no repo (it would refuse every merge), and what's open
+# in the backlog — the things every cold session
 # otherwise spends tool calls rediscovering.
 #
 # The backlog lives in GitHub Issues, not in the context log.
@@ -10,7 +11,7 @@ set -uo pipefail
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
-cfg=$("$bin/harness-config" sh name repo trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
+cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
@@ -25,7 +26,26 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
   last=$(HEADING="$HC_banner_status_heading" awk '
     /^#+ / { sub(/^#+ +/, ""); inside = ($0 == ENVIRON["HEADING"]); next }
     inside && /^\|/ && !/^\|[ :|-]+\|?[ ]*$/ { row = $0 }
-    END { print row }' "$src" | awk -F'|' '{ gsub(/^ +| +$/, "", $2); print substr($2, 1, 80) }')
+    END { print row }' "$src" | node -e '
+      // First cell, markdown-aware: \| is a literal pipe, a | inside a code span (any backtick run
+      // closed by a run of the same length) does not end the cell. Cut at 80 characters, marked with ….
+      // Capped: an unmatched backtick run rescans the rest, so a huge hostile row must not stall the hook.
+      const s = require("fs").readFileSync(0, "utf8").trim().replace(/^\|/, "").slice(0, 4096);
+      let out = "", i = 0;
+      while (i < s.length && s[i] !== "|") {
+        if (s[i] === "\\" && s[i + 1] === "|") { out += "|"; i += 2; continue; }
+        if (s[i] !== "`") { out += s[i++]; continue; }
+        let j = i; while (s[j] === "`") j++;
+        const run = s.slice(i, j); let k = j, end = -1;
+        while ((k = s.indexOf(run, k)) !== -1) {
+          if (s[k + run.length] !== "`") { end = k + run.length; break; }
+          while (s[k] === "`") k++;
+        }
+        if (end < 0) { out += run; i = j; continue; }
+        out += s.slice(i, end).replace(/\\\|/g, "|"); i = end;
+      }
+      const c = [...out.trim()];
+      console.log(c.length > 80 ? c.slice(0, 79).join("") + "…" : c.join(""));' 2>/dev/null)
   case "$last" in Phase|"") last="" ;; esac  # only the header row => nothing finished yet
 fi
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -37,6 +57,11 @@ if [ -n "$HC_minVersion" ]; then
   if ! node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))process.exit((a[i]||0)>(b[i]||0)?0:1)}' "${have:-0}" "$HC_minVersion"; then
     echo "HARNESS OUTDATED: plugin harness ${have:-unknown} < minVersion $HC_minVersion in .claude/harness.json. Run: claude plugin update harness@agent-harness"
   fi
+fi
+
+# A merge gate with no repo refuses every merge (merge-gate checks gh's repo against it): say so once.
+if [ "$HC_mergeGate_enabled" = true ] && [ -z "$HC_repo" ]; then
+  echo "WARNING: mergeGate.enabled is on but repo is empty: every merge will be refused until \`repo\` is set (owner/name) in .claude/harness.json"
 fi
 
 if [ -n "$last" ]; then
