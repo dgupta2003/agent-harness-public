@@ -29,12 +29,14 @@ if [ "${1:-}" = --self-check ]; then
   exit 0
 fi
 [ $# -gt 0 ] || { echo "usage: harness-test-lock <command> [args...] | --self-check" >&2; exit 64; }
+# Exit 73 when the lock path is a file, not a directory (would otherwise wait forever).
 
 L="${HARNESS_TEST_LOCK:-${TMPDIR:-/tmp}/harness.testlock}"
 L="${L%/}"
 mkdir -p "$(dirname "$L")"
 waited=0
 until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; do
+  [ -d "$L" ] || [ ! -e "$L" ] || { echo "harness-test-lock: $L exists and is not a directory" >&2; exit 73; }
   p=$(cat "$L/pid" 2>/dev/null)
   if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
      { [ -z "$p" ] && [ -n "$(find "$L/pid" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then

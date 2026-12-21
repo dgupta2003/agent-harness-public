@@ -1,4 +1,4 @@
-// Pilot friction fixes (first pilot run): worktree-gc regenerable set (#10), harness-test-lock (#14).
+// Pilot friction fixes (first pilot run): worktree-gc regenerable set (#10), harness-test-lock (#14, #5).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -72,6 +72,19 @@ describe('harness-test-lock (#14)', () => {
     const lines = readFileSync(log, 'utf8').trim().split('\n');
     for (let i = 0; i < lines.length; i += 2) assert.equal(lines[i].slice(5), lines[i + 1].slice(3), lines.join(','));
     assert.ok(!existsSync(lock), 'lock released');
+  });
+
+  it('a lock dir with no pid file is free; a lock path that is a file fails fast (#5)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    mkdirSync(lock); // what a crashed 0.5.7 holder leaves
+    const r = await lockRun(lock, 'exit 0');
+    assert.equal(r.status, 0, r.err);
+    assert.ok(!r.err.includes('waiting'), r.err);
+    assert.ok(!existsSync(lock), 'released');
+    writeFileSync(lock, '');
+    const f = await lockRun(lock, 'exit 0');
+    assert.equal(f.status, 73, f.err);
   });
 
   it('a lock held by a dead pid is taken over; a failing command still releases', async () => {
