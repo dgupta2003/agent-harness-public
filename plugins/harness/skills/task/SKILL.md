@@ -110,8 +110,8 @@ marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accoun
   re-post: merge-gate carries the advisor marker across it and says so. Any other push after a marker
   re-runs the affected stages, and checkpoint 3 runs again on the new head. Each docs-only push
   can cancel or restart CI (per the project's workflow), and the merge waits for the fresh run, so
-  batch them: commit the Stage 5 docs changes and any checkpoint 3 fixes that touch only docs as you
-  go, and push once, as the last push.
+  batch them: commit the Stage 5 docs changes and any checkpoint 3 fixes that are docs-only
+  (`harness-docs-only <pushed head> HEAD` exits 0) as you go, and push once, as the last push.
 - **Any HIGH-severity security finding**: loop straight back to **harness:developer** on the same
   branch without asking, then re-run the affected review. Report the loop, don't request
   permission for it.
@@ -155,7 +155,8 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
-Hold any checkpoint 3 commit that touches only docs for the single final push (see Final head).
+Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> HEAD` exits 0) for the
+single final push (see Final head).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as
 `<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own
 line). The `<sha>` is the PR's pushed head (`gh pr view <PR> --json headRefOid`), not a local HEAD
@@ -254,8 +255,8 @@ require checks, whether a merge deploys) are in `.claude/rules/task.md`.
 Runs on risk paths only. Off risk paths, skip it and post `<!-- <mp>:security -->` with the
 `<naLine>` line on its own (see Model and stage routing).
 
-On risk paths, first get an automated baseline: dispatch a subagent with the output of
-`git diff origin/<trunk>...HEAD` and ask it for the built-in `/security-review`'s job on that diff
+On risk paths, first get an automated baseline: run `git fetch origin <trunk>`, then dispatch a
+subagent with the output of `git diff origin/<trunk>...HEAD` and ask it for the built-in `/security-review`'s job on that diff
 only (exploitable vulnerabilities: injection, authz/authn bypass, secrets, unsafe input or
 deserialization; each with severity and confidence; no false-positive noise). Never run the built-in
 `/security-review` as is: it diffs against `origin/HEAD`, which embeds unrelated history when the
@@ -301,8 +302,8 @@ the context log (`harness-config get contextSource`), file follow-ups as GitHub 
 release note. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
 runs `harness-gen-context` when the context log is written with the Edit or Write tool; a script,
-sed or heredoc edit skips it. Have the context log edited with the Edit (or Write) tool, and always run
-`harness-gen-context` after any context edit, whatever the hook did. Hold these commits for the
+sed or heredoc edit skips it. Have the context log edited with the Edit (or Write) tool, and always
+run `harness-gen-context` after any context edit, whatever the hook did. Hold these commits for the
 single final push (see Final head).
 
 **Living spec.** In the same PR, harness:docs updates the living spec as `.claude/rules/docs.md`

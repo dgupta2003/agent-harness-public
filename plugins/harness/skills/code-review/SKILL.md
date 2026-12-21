@@ -26,7 +26,9 @@ To do this, follow these steps precisely:
    c. **Reviewer c: code comments + CLAUDE.md.** `model: "sonnet"`. Read the code comments in the modified files and make sure the changes comply with any guidance in them. Also audit the changes against the root CLAUDE.md (or AGENTS.md) and any CLAUDE.md in a directory the PR modifies. CLAUDE.md is guidance for Claude as it writes code, so not every instruction applies during code review.
 3. Drop any finding that matches the false-positive list below. An untagged finding counts as `breaks:`. `/harness:code-review` does not emit `unrelated:`: pre-existing and out-of-diff defects are dropped here and surface from Stages 2–4 instead. A `gap:` finding is kept when it is a real case of this feature that the proposal's Scenarios don't cover.
 4. Finally, post the comment with `harness-marker <PR> code-review --body-file /dev/stdin` and a
-   heredoc (or a file). The body has no marker line: `harness-marker` refuses a body containing
+   heredoc with a quoted delimiter (`<<'EOF'`: review bodies are full of backticks, which an unquoted
+   heredoc would run). Pass the PR number (from step 1's `gh pr view`), not a URL. The body has no
+   marker line: `harness-marker` refuses a body containing
    `<!-- <mp>:` and adds the marker as the first line itself. When writing your comment, keep in
    mind to:
    a. Keep your output brief
@@ -72,6 +74,8 @@ Found 3 issues:
 
 <link to file and line with full sha1 + line range for context>
 
+History read: <commits and PRs reviewer a read>
+
 🤖 Generated with [Claude Code](https://claude.ai/code)
 
 <sub>- If this code review was useful, please react with 👍. Otherwise, react with 👎.</sub>
@@ -85,6 +89,8 @@ Found 3 issues:
 ### Code review
 
 No issues found. Checked for bugs and CLAUDE.md compliance.
+
+History read: <commits and PRs reviewer a read>
 
 🤖 Generated with [Claude Code](https://claude.ai/code)
 
