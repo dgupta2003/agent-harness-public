@@ -44,7 +44,8 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
         if (end < 0) { out += run; i = j; continue; }
         out += s.slice(i, end).replace(/\\\|/g, "|"); i = end;
       }
-      const c = [...out.trim()];
+      // Control characters (ESC, \r, U+2028/U+2029) from a hostile log go before the cut (#12).
+      const c = [...out.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, "").trim()];
       console.log(c.length > 80 ? c.slice(0, 79).join("") + "…" : c.join(""));' 2>/dev/null)
   case "$last" in Phase|"") last="" ;; esac  # only the header row => nothing finished yet
 fi
