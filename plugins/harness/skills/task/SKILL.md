@@ -156,7 +156,7 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
 Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> HEAD` exits 0) for the
-single final push (see Final head).
+single final push (see Stage 6).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as
 `<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own
 line). The `<sha>` is the PR's pushed head (`gh pr view <PR> --json headRefOid`), not a local HEAD
@@ -300,8 +300,8 @@ of manual ops steps. Post the summary on the PR under `<!-- <mp>:ops -->`.
 Only after Stages 1–4 are signed off: delegate to the **harness:docs** subagent to write this PR's
 number into the proposal's Status (`building (#<PR>)`, or `archived (#…)` per its rules), update
 the context log (`harness-config get contextSource`), file follow-ups as GitHub Issues, and produce a
-release note. Pass it the lane worktree path (the one `harness-lane` printed): it edits the context
-log there. The context log is the single source of truth; the fragments in
+release note. Pass it the lane worktree path (the one `harness-lane` printed): every edit it makes
+and every check it runs happens there. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
 runs `harness-gen-context` when the context log is written with the Edit or Write tool; a script,
 sed or heredoc edit skips it. Have the context log edited with the Edit (or Write) tool, and always
@@ -343,7 +343,7 @@ the pushed head (its docs-only fixes committed and held), push the held docs-onl
 head) in one push. Wait for `gh pr checks <PR>` to pass on the new head; merge-gate carries the
 advisor marker across it. Nothing goes to the user for merge while a commit is still unpushed.
 
-Present a readiness summary, naming that final head: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
+Present a readiness summary for that final head: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
 docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the head, or its skipped form off risk
 paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
 checked), plus any outstanding manual ops steps and the issue numbers this branch resolves
