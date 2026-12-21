@@ -583,7 +583,7 @@ describe('session-banner', () => {
     ].join('\n');
     const p = bannerProject('banner-pipes', { banner: { status: { heading: 'Status' } } }, log);
     const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
-    assert.match(out, /last done: fix a \| b in `x\|y` and ``p`\|q`` \| branch:/);
+    assert.match(out, /last done: fix a ¦ b in `x¦y` and ``p`¦q`` \| branch:/); // shown as ¦ (#27)
   });
   it('last done: a long cell is cut at 80 characters and marked with …', async () => {
     const cell = 'é'.repeat(100);
