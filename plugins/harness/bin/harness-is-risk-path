@@ -74,5 +74,6 @@ cfg=$("$here/harness-config" sh riskPaths 2>&1) || {
 }
 eval "$cfg"
 list="$root/$HC_riskPaths"
-[ -f "$list" ] && [ -r "$list" ] || { echo "harness-is-risk-path: $list missing" >&2; exit 2; }
+# The path comes from config: %q in the C locale keeps control and bidi bytes off stderr (#13).
+[ -f "$list" ] && [ -r "$list" ] || { echo "harness-is-risk-path: $(LC_ALL=C printf '%q' "$list") missing" >&2; exit 2; }
 match "$list" "$@"

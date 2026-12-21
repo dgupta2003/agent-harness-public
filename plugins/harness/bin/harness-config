@@ -194,9 +194,13 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
   }
 }
 
-// Config strings get printed: control characters (C0, DEL, C1) show as \xNN, never raw (#13).
+// Config strings get printed: control characters (C0, DEL, C1) show as \xNN, bidi and line/paragraph
+// separators as \uXXXX, never raw (#13).
 const escapeControl = (s) =>
-  s.replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  s.replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, (ch) => {
+    const n = ch.charCodeAt(0);
+    return n > 0xff ? `\\u${n.toString(16).padStart(4, '0')}` : `\\x${n.toString(16).padStart(2, '0')}`;
+  });
 
 // Returns { state: 'off' | 'invalid' | 'ok', config?, error? }; error is control-escaped.
 export function load(root) {
