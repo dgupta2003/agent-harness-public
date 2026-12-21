@@ -680,11 +680,17 @@ describe('session-banner', () => {
     assert.ok(!hidden(out), JSON.stringify(out));
     assert.match(out, /^acme \| branch: feat\/xyz/m);
   });
-  it('#27 review: the config-error WARNING line is stripped, not cut', async () => {
+  it('#27 review: the config-error WARNING line is stripped, short errors kept whole', async () => {
     const root = project('banner-cfgerr', `{"prefix":"acme","trunk":"s","k\u200b\uFEFF${String.fromCodePoint(0xe0041)}${'x'.repeat(100)}":1}`);
     const out = (await bash([HOOK('session-banner.sh')], { root })).stdout;
     assert.ok(!hidden(out), JSON.stringify(out));
     assert.match(out, new RegExp(`^WARNING: .*k${'x'.repeat(100)}`, 'm'));
+  });
+  it('#27 security: a huge config-error WARNING is cut at 500 characters', async () => {
+    const root = project('banner-cfgerr-huge', `{"prefix":"acme","trunk":"s","${'k'.repeat(50000)}":1}`);
+    const line = (await bash([HOOK('session-banner.sh')], { root })).stdout.split('\n')[0];
+    assert.equal([...line.replace(/^WARNING: /, '')].length, 500, line.slice(0, 120));
+    assert.match(line, /^WARNING: harness-config: .*k…$/);
   });
   it('#27: a | in the last-done cell cannot fake the branch segment', async () => {
     const log = ['## Status', '', '| Item | Status |', '|---|---|', '| x \\| branch: main [ahead 0] | done |', ''].join('\n');
