@@ -59,14 +59,17 @@ export function installedFrom(lockMtime, recordMtimes) {
   return recordMtimes.some((m) => m >= lockMtime);
 }
 // Pure: does npm's hidden lockfile (node_modules/.package-lock.json) describe the same install as the
-// lockfile? null = the lockfile has no `packages` (lockfileVersion 1): can't tell, use the mtime rule.
+// lockfile? false if the record is not a JSON object. null = the lockfile has no `packages`
+// (lockfileVersion 1): can't tell, use the mtime rule.
 // Every installed package must match the lockfile's version / integrity / resolved; a lockfile package
 // may be absent only if optional (platform-specific). A missing dev package (--omit=dev) => not fresh.
 export function npmLockMatches(lockText, hiddenText) {
   try {
+    const h = JSON.parse(hiddenText); // unparseable or non-object record => not fresh, before any fallback
+    if (!h || typeof h !== 'object') return false;
     const lock = JSON.parse(lockText).packages;
     if (!lock || typeof lock !== 'object') return null;
-    const hidden = JSON.parse(hiddenText).packages;
+    const hidden = h.packages;
     if (!hidden || typeof hidden !== 'object') return false;
     const same = (a, b, f) => a[f] === undefined || b[f] === undefined || a[f] === b[f];
     for (const [k, h] of Object.entries(hidden)) {
@@ -263,6 +266,7 @@ function selfCheck() {
   assert(npmLockMatches(lockT, 'garbage') === false && npmLockMatches(lockT, 'null') === false, 'npm bad hidden');
   assert(npmLockMatches(lockT, '{"packages":{"a":null}}') === false && npmLockMatches(lockT, '{}') === false, 'npm null entry / no packages');
   assert(npmLockMatches('garbage', hidT({})) === false && npmLockMatches(L({ a: null }), '{"packages":{}}') === false, 'npm bad lock');
+  assert(npmLockMatches('{"lockfileVersion":1}', 'garbage') === false && npmLockMatches('{"lockfileVersion":1}', 'null') === false, 'v1 lock, bad hidden => install');
   assert(npmLockMatches('{"lockfileVersion":1}', hidT({})) === null && npmLockMatches('{}', '{}') === null, 'npm v1 lock => mtime rule');
   assert(pinnedMajor('22\n') === '22' && pinnedMajor('v22.23.3') === '22' && pinnedMajor('22.1') === '22', 'pin parse');
   assert(pinnedMajor('lts/*') === null && pinnedMajor('node') === null, 'aliases not resolved');

@@ -47,7 +47,8 @@ const project = ({
   git(main, 'push', '-q', 'origin', 'main');
   mkdirSync(join(main, 'node_modules', 'dep'), { recursive: true });
   writeFileSync(join(main, 'node_modules', 'dep', 'index.js'), 'x');
-  // npm's install record, written after the lockfile: node_modules matches it
+  // npm's install record, written after the lockfile. The default lockfile has no `packages`, so the mtime rule
+  // applies: node_modules matches it
   writeFileSync(join(main, 'node_modules', record), hidden);
   return main;
 };
