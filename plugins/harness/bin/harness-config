@@ -27,24 +27,32 @@ exit: 0 ok, 1 doctor found a fail, 2 invalid config (the harness fails closed),
       3 no .claude/harness.json (harness off), 64 bad usage
 keys: ${join(PLUGIN_ROOT, 'README.md')} (section 1)`;
 
-// Every documented key (README section 1): the one list strict loading checks. 1 marks a leaf; an
-// object lists the keys allowed inside it, and the config's value there must be a JSON object too.
+// Every documented key (README section 1): the one list strict loading checks. A leaf names the type
+// its value must have (a wrong type would switch a feature off as quietly as a typo); an object lists
+// the keys allowed inside it, and the config's value there must be a JSON object too.
+const S = 'string', B = 'boolean', A = 'array';
 const SCHEMA = {
-  prefix: 1, name: 1, trunk: 1, prod: 1, repo: 1, riskPaths: 1, markerPrefix: 1,
-  contextSource: 1, contextDir: 1,
-  commands: { test: 1, lint: 1, typecheck: 1, install: 1 },
-  backlog: { blockerLabel: 1, tracker: 1 },
-  mergeGate: { enabled: 1, stages: 1, naLine: 1 },
-  guardWrite: { block: 1, steer: { risk: 1, strict: 1 } },
-  retro: { paths: 1 },
-  staleWatch: 1, scenarioTests: 1, docsPaths: 1, auditAllowlist: 1, minVersion: 1,
-  benchmark: { required: 1, since: 1 },
-  advisor: { since: 1 },
-  visual: { widths: 1, command: 1 },
-  gc: { regenerable: 1 },
-  banner: { status: { heading: 1 } },
+  prefix: S, name: S, trunk: S, prod: S, repo: S, riskPaths: S, markerPrefix: S,
+  contextSource: S, contextDir: S,
+  commands: { test: S, lint: S, typecheck: S, install: S },
+  backlog: { blockerLabel: S, tracker: 'number or a string' },
+  mergeGate: { enabled: B, stages: A, naLine: S },
+  guardWrite: { block: A, steer: { risk: S, strict: S } },
+  retro: { paths: A },
+  staleWatch: A, scenarioTests: A, docsPaths: A, auditAllowlist: S, minVersion: S,
+  benchmark: { required: B, since: S },
+  advisor: { since: S },
+  visual: { widths: A, command: S },
+  gc: { regenerable: A },
+  banner: { status: { heading: S } },
 };
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const TYPES = {
+  [S]: (v) => typeof v === 'string',
+  [B]: (v) => typeof v === 'boolean',
+  [A]: Array.isArray,
+  'number or a string': (v) => typeof v === 'number' || typeof v === 'string',
+};
 
 // Edit distance, case-insensitive (mergegate -> mergeGate is 0).
 function distance(a, b) {
@@ -70,7 +78,10 @@ function unknownKey(c, schema = SCHEMA, path = '') {
       const near = closest(k, Object.keys(schema));
       return `unknown key ${path}${k}${near ? ` (did you mean ${path}${near}?)` : ''}`;
     }
-    if (schema[k] === 1) continue;
+    if (typeof schema[k] === 'string') {
+      if (!TYPES[schema[k]](v)) return `${path}${k} must be a${schema[k] === A ? 'n' : ''} ${schema[k]} (got ${JSON.stringify(v)})`;
+      continue;
+    }
     if (!isObj(v)) return `${path}${k} must be an object (got ${JSON.stringify(v)})`;
     const bad = unknownKey(v, schema[k], `${path}${k}.`);
     if (bad) return bad;
@@ -290,7 +301,7 @@ function doctor(root) {
 
   const vend = join(root, 'scripts', 'harness');
   if (!existsSync(vend)) say('ok', 'scripts/harness/: not vendored (only the optional pre-push gate needs it)');
-  else if (realpathSync(vend) === realpathSync(BIN))
+  else if ((() => { try { return realpathSync(vend) === realpathSync(BIN); } catch { return false; } })())
     say('warn', 'scripts/harness/: this is the vendored copy; run the plugin\'s harness-config doctor to compare');
   else {
     const want = [...readdirSync(BIN).map((f) => [join(BIN, f), f]), [join(PLUGIN_ROOT, 'package.json'), 'package.json']];
@@ -356,6 +367,7 @@ function selfCheck() {
   assert(unknownKey({ guardWrite: { steer: { rsik: 'x' } } }).includes('guardWrite.steer.risk?'), 'nested typo');
   assert(unknownKey({ zzzzzzzz: 1 }) === 'unknown key zzzzzzzz' && unknownKey({ __proto__: 1, constructor: 1 }), 'no far guess; no prototype keys');
   assert(unknownKey({ mergeGate: true }).startsWith('mergeGate must be an object') && !unknownKey({ prefix: 'x', commands: { test: 'a' } }), 'object parents');
+  assert(unknownKey({ mergeGate: { enabled: 'yes' } }) === 'mergeGate.enabled must be a boolean (got "yes")' && unknownKey({ staleWatch: 'x' }).includes('an array'), 'leaf types');
   assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');

@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -335,8 +335,8 @@ describe('smoke runs', () => {
     // A PATH with node and git, plus a fake gh exiting `ghExit` (null: no gh at all).
     const pathWith = (ghExit) => {
       const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
-      for (const t of ['node', 'git'])
-        execFileSync('ln', ['-s', execFileSync('/usr/bin/which', [t], { encoding: 'utf8' }).trim(), join(d, t)]);
+      symlinkSync(process.execPath, join(d, 'node'));
+      symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(d, 'git'));
       if (ghExit !== null) writeFileSync(join(d, 'gh'), `#!/bin/sh\nexit ${ghExit}\n`, { mode: 0o755 });
       return d;
     };

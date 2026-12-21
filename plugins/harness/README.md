@@ -17,7 +17,10 @@ Read only through `bin/harness-config`. Three states:
 Keys (required: `prefix`, `trunk`). The table is the whole schema: any other key, at the top level or inside
 one of the objects below (`commands`, `backlog`, `mergeGate`, `guardWrite`, `guardWrite.steer`, `retro`,
 `benchmark`, `advisor`, `visual`, `gc`, `banner`, `banner.status`), makes the config invalid (exit 2) with the
-closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects. Editor or
+closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects, and every
+other value must have its type: `mergeGate.enabled` and `benchmark.required` booleans, `backlog.tracker` a number or
+string, the list keys (`stages`, `block`, `paths`, `staleWatch`, `scenarioTests`, `docsPaths`, `widths`,
+`regenerable`) arrays, the rest strings (`mergeGate.enabled: "yes"` is exit 2, not a gate that stays off). Editor or
 comment keys (`$schema`, `//`, `_comment`) are unknown keys too; a vendored `scripts/harness/` older than a key
 the project uses rejects it the same way, so re-copy it after upgrading. A typo
 would otherwise switch a feature (the merge gate) off without a word. The list lives in `SCHEMA` in
