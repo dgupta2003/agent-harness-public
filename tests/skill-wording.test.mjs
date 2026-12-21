@@ -1,5 +1,5 @@
-// Pins the scope wording ("Scope" / "Must not change") across the task pipeline, plus two existing tag
-// rules it must not disturb. Prose drifts silently; this makes a removal fail CI (#11, in part).
+// Pins the scope wording ("Scope" / "Must not change") across the task pipeline, its "existing rule wins"
+// precedence, and the existing tag rules it must not disturb. Prose drifts silently; this makes a removal fail CI (#11, in part).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ test('task skill: checkpoint 3 asks about Scope', () => {
   const s = read('skills/task/SKILL.md');
   assert.match(s, /outside the stated Scope/);
   assert.match(s, /Must not change item/);
-  assert.match(s, /outside Scope or a Must not change item is a BLOCKER, except a fix the Security floor or HIGH loop-back requires/);
+  assert.match(s, /outside Scope or a Must not change item is a BLOCKER, unless an existing rule wins/);
   assert.doesNotMatch(s, /out-of-Scope answer is `breaks:`/);
 });
 
@@ -34,9 +34,8 @@ test('finding tags: out-of-scope change is breaks, gates are out of scope', () =
 test('finding tags: the security floor still wins inside Scope rules', () => {
   const s = read('skills/task/finding-tags.md');
   assert.match(s, /Security floor\.\*\* A HIGH security finding.*?is `breaks` whatever its tag/);
-  assert.match(s, /never lowers the Security floor/);
+  assert.match(s, /Where this rule and an existing rule disagree \(Security floor, HIGH loop-back, sibling search, `gap:`\), the existing rule wins/);
   assert.doesNotMatch(s, /untouched code outside Scope is an Issue/);
-  assert.match(s, /in Scope wherever it lands, and so are the siblings of the fixed pattern that the sibling search \(developer or QA\)/);
 });
 
 test('task skill: PR body repeats Scope and Must not change', () => {
@@ -67,5 +66,5 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /Scope/);
   assert.match(s2, /Must not change/);
   assert.match(s2, /ask the orchestrator/);
-  assert.match(s2, /Security floor and HIGH loop-back still apply/);
+  assert.match(s2, /existing rules win where they disagree/);
 });
