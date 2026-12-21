@@ -194,8 +194,17 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
   }
 }
 
-// Returns { state: 'off' | 'invalid' | 'ok', config?, error? }
+// Config strings get printed: control characters (C0, DEL, C1) show as \xNN, never raw (#13).
+const escapeControl = (s) =>
+  s.replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
+// Returns { state: 'off' | 'invalid' | 'ok', config?, error? }; error is control-escaped.
 export function load(root) {
+  const r = loadRaw(root);
+  return r.error ? { ...r, error: escapeControl(r.error) } : r;
+}
+
+function loadRaw(root) {
   const file = join(root, '.claude', 'harness.json');
   if (!existsSync(file)) return { state: 'off' };
   let c;
@@ -250,11 +259,9 @@ const readOr = (f, fallback = null) => {
 // One line per check; exit 3 / 2 as `get` would, else 1 when any check failed.
 function doctor(root) {
   let failed = false;
-  // Config strings are printed: control characters (C0, DEL, C1) show as \xNN, never raw (#13).
   const say = (level, msg) => {
     if (level === 'fail') failed = true;
-    const safe = msg.replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
-    console.log(`${level.padEnd(4)}  ${safe}`);
+    console.log(`${level.padEnd(4)}  ${escapeControl(msg)}`);
   };
   const r = load(root);
   if (r.state === 'off') {
