@@ -19,26 +19,29 @@ test('task skill: checkpoint 3 asks about Scope', () => {
   const s = read('skills/task/SKILL.md');
   assert.match(s, /outside the stated Scope/);
   assert.match(s, /Must not change item/);
+  assert.match(s, /outside Scope or a Must not change item is a BLOCKER/);
+  assert.doesNotMatch(s, /out-of-Scope answer is `breaks:`/);
 });
 
 test('finding tags: out-of-scope change is breaks, gates are out of scope', () => {
   const s = read('skills/task/finding-tags.md');
   assert.match(s, /outside the stated Scope is `breaks:`/);
   assert.match(s, /gate, stage or process/);
-  assert.match(s, /approved `gap:`[^.]*widens Scope/);
-  assert.match(s, /ask the Owner/);
+  assert.match(s, /approved `gap:`[^.]*widens Scope[^.]*update the Scope line/);
+  assert.match(s, /gate change[^.]*stop and ask the Owner/);
 });
 
 test('finding tags: the security floor still wins inside Scope rules', () => {
   const s = read('skills/task/finding-tags.md');
   assert.match(s, /Security floor\.\*\* A HIGH security finding.*?is `breaks` whatever its tag/);
-  assert.match(s, /lines this PR changes[^.]*stays `breaks:`/);
+  assert.match(s, /never lowers the Security floor/);
+  assert.doesNotMatch(s, /untouched code outside Scope is an Issue/);
+  assert.match(s, /in Scope wherever it lands, and so are the siblings of the fixed pattern that the sibling search \(developer or QA\)/);
 });
 
 test('task skill: PR body repeats Scope and Must not change', () => {
   const s15 = between(read('skills/task/SKILL.md'), '## Stage 1.5', '## Stage 2');
-  assert.match(s15, /Scope/);
-  assert.match(s15, /Must not change/);
+  assert.match(s15, /body repeats the Stage 0 Scope and Must not change lines/);
 });
 
 test('finding tags: existing rules kept', () => {
@@ -63,4 +66,5 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /Scope/);
   assert.match(s2, /Must not change/);
   assert.match(s2, /ask the orchestrator/);
+  assert.match(s2, /Security floor and HIGH loop-back still apply/);
 });
