@@ -108,7 +108,9 @@ marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accoun
   only docs paths (`harness-docs-only <marker sha> <head>` exits 0: specs, docs, the context log; never
   code, the risk list, `.claude/`, git hooks, CI or agent instruction files) needs no re-run and no
   re-post: merge-gate carries the advisor marker across it and says so. Any other push after a marker
-  re-runs the affected stages, and checkpoint 3 runs again on the new head.
+  re-runs the affected stages, and checkpoint 3 runs again on the new head. Each docs-only push cancels
+  the running CI, so batch them: commit the Stage 5 docs changes and the checkpoint 3 doc nits as you go,
+  and push once, as the last push.
 - **Any HIGH-severity security finding**: loop straight back to **harness:developer** on the same
   branch without asking, then re-run the affected review. Report the loop, don't request
   permission for it.
@@ -222,11 +224,11 @@ its red commit or its red output.
 
 If a change folder exists, set its proposal's Status to `building` (no PR number yet) and commit it
 with the folder **before the first push**, so opening the PR needs no second gated push. The PR number
-is added in Stage 5, in the docs push that happens anyway (`building (#123)`; a later PR gives
+is added in Stage 5, in the single final docs push (`building (#123)`; a later PR gives
 `building (#123, #130)`). The scenario check rejects `proposed`/`approved` with a PR number, and checks
 a scenario only once its PR number is listed. After `gh pr create`, run **`/harness:code-review`** on that PR number: it is PR-only, which is why it goes here rather than
 inline. Pass `dev=<model the dev ran on>`; it always runs its three reviewers. Post the review comment
-on the PR (it carries the `<mp>:code-review` marker).
+on the PR with `harness-marker` (it adds the `<mp>:code-review` marker).
 
 Triage every finding by its tag (see Finding triage). For each `gap:` finding, you write the
 proposal's Amendments row yourself. Ask the Owner only the **product calls** (behaviour a user would
@@ -247,7 +249,7 @@ require checks, whether a merge deploys) are in `.claude/rules/task.md`.
 Runs on risk paths only. Off risk paths, skip it and post `<!-- <mp>:security -->` with the
 `<naLine>` line on its own (see Model and stage routing).
 
-On risk paths, first run `/security-review` on the diff for an automated baseline. Then delegate to the
+On risk paths, first run the security-review prompt on `git diff origin/<trunk>...HEAD` (in a subagent) for an automated baseline. Never use the built-in `/security-review` as is: it diffs against the default branch, which embeds unrelated history when the trunk is not the default branch. Then delegate to the
 **harness:security** subagent for the project-specific invariants (`.claude/rules/security.md`). Pass
 it the branch + changed files.
 Triage every finding by tag (Finding triage): each `breaks:` loops back before continuing, and the
@@ -262,7 +264,7 @@ Delegate to the **harness:qa** subagent for a manual test checklist + edge cases
 path, since the spec's owner decisions override raw source files. For "does it run" checks, run
 `<test>` on the branch and, for a user-visible change, start the app and exercise the changed flow
 (how to start it: `.claude/rules/qa.md`; the `run` skill if available). QA re-runs the Stage 1 sibling
-grep on the final diff and confirms the risk-path failing-first test exists. Run any runtime probe
+grep on the final diff (for every raw or unfiltered read, tracing the rows by caller into each imported helper, 1-2 hops, not grepping the field name per file) and confirms the risk-path failing-first test exists. Run any runtime probe
 `.claude/rules/qa.md` requires for the paths this PR touches.
 **UI changes: score the screens.** If the diff changes anything a user sees (pages, components,
 styles), you (the PM; harness:qa is read-only) run `/harness:visual-pass` on every changed screen at
@@ -286,8 +288,9 @@ number into the proposal's Status (`building (#<PR>)`, or `archived (#…)` per 
 the context log (`harness-config get contextSource`), file follow-ups as GitHub Issues, and produce a
 release note. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
-runs `harness-gen-context` automatically whenever the context log is written. Confirm the hook
-reported success; if it failed, run `harness-gen-context` yourself.
+runs `harness-gen-context` when the context log is written with the Edit tool; a script, sed or heredoc
+edit skips it. Have the context log edited with the Edit tool, and always run `harness-gen-context`
+after any context edit, whatever the hook did.
 
 **Living spec.** In the same PR, harness:docs updates the living spec as `.claude/rules/docs.md`
 describes. When a change folder exists, the proposal's **Invariant deltas** are what it applies
@@ -308,7 +311,8 @@ Two gates before Stage 6:
    on its own line in the commit body **and** the PR body. If the commit already landed without it,
    `git commit --amend` before pushing. GitHub acts on closing keywords only on the default branch: when
    the trunk is not the default branch (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`),
-   the merge does not close the issue, and Stage 6 closes it.
+   the merge does not close the issue: keep `Closes #NN` anyway, and close it by hand after the merge
+   (`gh issue close`, Stage 6). A failed closure re-run still means `Refs #NN`.
 
 ## Stage 6 — PM final approval
 **Closure re-run.** Before claiming `Closes #NN`, re-read the issue's acceptance criteria
@@ -320,13 +324,13 @@ body and stays open on the issue. Don't close on prose.
 Present a readiness summary: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
 docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the head, or its skipped form off risk
 paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
-checked), plus any outstanding manual ops steps and the issue numbers this branch resolves (so the merge
-commit carries `Closes #NN`). Then tell the user the branch is ready for manual review and merge.
+checked), plus any outstanding manual ops steps and the issue numbers this branch resolves (`Closes #NN` in the
+merge commit; on a non-default trunk it won't auto-close, so you close it by hand after the merge). Then tell the user the branch is ready for manual review and merge.
 **Do not merge**: leave that to the user.
 
 After they merge, verify the issue actually closed: `gh issue view NN --json state`. It stays open when
 the trunk is not the default branch (closing keywords only act there), or when a squash-merge reworded
-the body and dropped the keyword. Then close it yourself: `gh issue close NN --comment "Fixed by #<PR>
+the body and dropped the keyword. Then close it yourself, by hand: `gh issue close NN --comment "Fixed by #<PR>
 (<merge sha>)"`.
 
 When you need a later subagent to see an earlier one's output (e.g. QA needs the security

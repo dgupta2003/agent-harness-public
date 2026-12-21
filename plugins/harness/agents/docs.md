@@ -108,5 +108,6 @@ Your Bash access is for `gh issue` (list / view / create / comment / edit / clos
 ## Report back
 Confirm which sections of the context log you edited, list every issue you filed or commented on with
 its number, and paste the release note. The context fragments regenerate automatically via a
-PostToolUse hook when you write the context log; if the hook reports a failure, tell the PM to run
-`harness-gen-context`.
+PostToolUse hook only when you edit the context source with the Edit tool; a script, sed or heredoc
+edit skips it. So edit it with the Edit tool, and always run `harness-gen-context` after any context
+edit, whatever the hook did. Tell the PM if it failed.

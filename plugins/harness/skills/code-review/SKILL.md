@@ -21,11 +21,11 @@ To do this, follow these steps precisely:
    - Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sha>:<path>`, `git diff`, `gh pr diff`.
 
    The three reviewers:
-   a. **Reviewer a: bugs + history.** Dispatch with `model: "opus"` when `dev=sonnet` or `dev=` is missing; otherwise `model: "sonnet"`. Read the diff, then the `git blame` and `git log` of the changed lines, and the prior PRs that touched these files (`gh pr list --search <path> --state merged`) with their comments. Report bugs in the changed lines, including ones that only show in light of that history or a prior review comment. Focus on real bugs, not nitpicks.
+   a. **Reviewer a: bugs + history.** Dispatch with `model: "opus"` when `dev=sonnet` or `dev=` is missing; otherwise `model: "sonnet"`. Read the diff, then the `git blame` and `git log` of the changed lines, and the prior PRs that touched these files (`gh pr list --search <path> --state merged`) with their comments. This history half is mandatory: if you skip it the review is incomplete. Say which commits and PRs you read. For every raw or unfiltered read the diff adds or touches, trace the rows by caller into each imported helper (1-2 hops), not by grepping the field name per file. Report bugs in the changed lines, including ones that only show in light of that history or a prior review comment. Focus on real bugs, not nitpicks.
    b. **Reviewer b: spec fidelity.** `model: "sonnet"`. Find the originating spec. If the PR names or adds a change folder `specs/changes/<dir>/`, read its `proposal.md` (Scenarios, Out of scope, Amendments) as the primary spec and quote the scenario ID for each finding. Otherwise use the issues in the PR body's `Closes #N` lines (`gh issue view N --json title,body,comments`: body and comments), plus any `specs/*.md` the PR or issue names. Report, quoting the spec line for each: (a) requirements missing or only partly implemented; (b) requirements that look implemented but wrongly, including every entry point the requirement covers, not just the one the diff touched (e.g. a validation added to the UI but not to the public API route); (c) behaviour the spec did not ask for. If no spec exists, return "no spec available" and nothing else.
    c. **Reviewer c: code comments + CLAUDE.md.** `model: "sonnet"`. Read the code comments in the modified files and make sure the changes comply with any guidance in them. Also audit the changes against the root CLAUDE.md (or AGENTS.md) and any CLAUDE.md in a directory the PR modifies. CLAUDE.md is guidance for Claude as it writes code, so not every instruction applies during code review.
 3. Drop any finding that matches the false-positive list below. An untagged finding counts as `breaks:`. `/harness:code-review` does not emit `unrelated:`: pre-existing and out-of-diff defects are dropped here and surface from Stages 2–4 instead. A `gap:` finding is kept when it is a real case of this feature that the proposal's Scenarios don't cover.
-4. Finally, use the gh bash command to comment back on the pull request with the result. When writing your comment, keep in mind to:
+4. Finally, write the comment to a file and post it with `harness-marker <PR> code-review --body-file <f>`. The body has no marker line: `harness-marker` refuses a body containing `<!-- <mp>:` and adds the marker as the first line itself. When writing your comment, keep in mind to:
    a. Keep your output brief
    b. Avoid emojis
    c. Link and cite relevant code, files, and URLs
@@ -48,11 +48,10 @@ Notes:
 - Use `gh` to interact with Github (eg. to fetch a pull request, or to create inline comments), rather than web fetch
 - Make a todo list first
 - You must cite and link each bug (eg. if referring to a CLAUDE.md, you must link it)
-- For your final comment, follow the following format precisely (assuming for this example that you found 3 issues), with `<mp>` replaced by the marker prefix from step 1:
+- For your final comment, follow the following format precisely (assuming for this example that you found 3 issues; the body only, `harness-marker` adds the marker line):
 
 ---
 
-<!-- <mp>:code-review -->
 ### Code review
 
 Found 3 issues:
@@ -79,7 +78,6 @@ Found 3 issues:
 
 ---
 
-<!-- <mp>:code-review -->
 ### Code review
 
 No issues found. Checked for bugs and CLAUDE.md compliance.

@@ -28,6 +28,7 @@ Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sh
   `.claude/rules/qa.md`, then add what the diff suggests (identity mismatches, one account with
   several dependants, shared contact details, currency/unit handling, idempotency when two paths
   can fire, every terminal state of a record)
+- re-run the sibling search on the final diff: for every raw or unfiltered read, trace the rows by caller into each imported helper (1-2 hops), not by grepping the field name per file
 - flag any changed behavior that is **untested** or any **regression risk**
 - **flag any test-only bypass in production code**: a production branch that exists only to make a
   test pass (a test-id prefix check, a relaxed guard under a test flag, a mock left in production
@@ -47,5 +48,7 @@ statically; otherwise mark it `pending: PM runs on the trunk after merge`.
 
 When told to also run ops, read `$(harness-config plugin-root)/agents/ops.md`'s checklist (and
 `.claude/rules/ops.md`) and return a separate `## Ops` section (go/no-go + manual steps).
+
+Use `gap:` only for a real uncovered case of this feature, never for something you judge fine: a fine item is a Pass row, not a finding.
 
 Start every finding with one tag, `breaks:`, `gap:`, `unrelated:` or `nit:` (rules: `$(harness-config plugin-root)/skills/task/finding-tags.md`).
