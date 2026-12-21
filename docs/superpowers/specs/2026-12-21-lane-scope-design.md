@@ -75,6 +75,6 @@ gate works, a different feature (out of scope).
   the fixed pattern are in Scope; an Owner-approved gap widens Scope (Scope line updated); a fix that needs a
   gate change stops and asks the Owner; the PR body repeats the Scope lines; an advisor finding of an
   out-of-Scope change is a BLOCKER.
-- 2026-12-21 (spiral breaker after review rounds 3-4): the specific exceptions (siblings, advisor floor
+- 2026-12-21 (spiral breaker after review rounds 3-4; approved by the maintainer 2026-12-21): the specific exceptions (siblings, advisor floor
   exception, lane floor line) are replaced by one precedence line: where the Scope rule and an existing rule
   disagree (Security floor, HIGH loop-back, sibling search, gap:), the existing rule wins.
