@@ -160,7 +160,7 @@ The advisor never edits code and never replaces a gate. Checkpoint 3's summary i
 `<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own
 line). The `<sha>` is the PR's pushed head (`gh pr view <PR> --json headRefOid`), not a local HEAD
 holding unpushed docs commits; `harness-marker` refuses the latter, and the docs-only carry (Final
-head) covers the final push. If it is unavailable, post
+head) covers the final push. If the advisor is unavailable, post
 `<!-- <mp>:advisor <sha> --> skipped: <why>`. merge-gate needs one of the two on the head; on risk paths only a
 real (non-skipped) advisor marker counts.
 
