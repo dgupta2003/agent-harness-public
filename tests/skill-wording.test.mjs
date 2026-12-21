@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const read = (p) => readFileSync(new URL(`../plugins/harness/${p}`, import.meta.url), 'utf8');
+// Whitespace is normalised so a rewrap does not break a pin.
+const read = (p) =>
+  readFileSync(new URL(`../plugins/harness/${p}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
 const between = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
 
 test('task skill: Stage 0 states Scope and Must not change', () => {
@@ -21,8 +23,22 @@ test('task skill: checkpoint 3 asks about Scope', () => {
 
 test('finding tags: out-of-scope change is breaks, gates are out of scope', () => {
   const s = read('skills/task/finding-tags.md');
-  assert.match(s, /outside the stated Scope[^\n]*`breaks:`/);
+  assert.match(s, /outside the stated Scope is `breaks:`/);
   assert.match(s, /gate, stage or process/);
+  assert.match(s, /approved `gap:`[^.]*widens Scope/);
+  assert.match(s, /ask the Owner/);
+});
+
+test('finding tags: the security floor still wins inside Scope rules', () => {
+  const s = read('skills/task/finding-tags.md');
+  assert.match(s, /Security floor\.\*\* A HIGH security finding.*?is `breaks` whatever its tag/);
+  assert.match(s, /lines this PR changes[^.]*stays `breaks:`/);
+});
+
+test('task skill: PR body repeats Scope and Must not change', () => {
+  const s15 = between(read('skills/task/SKILL.md'), '## Stage 1.5', '## Stage 2');
+  assert.match(s15, /Scope/);
+  assert.match(s15, /Must not change/);
 });
 
 test('finding tags: existing rules kept', () => {
@@ -32,14 +48,14 @@ test('finding tags: existing rules kept', () => {
 });
 
 test('code review: reviewer b checks Must not change', () => {
-  const b = read('skills/code-review/SKILL.md').split('\n').find((l) => l.includes('Reviewer b: spec fidelity'));
-  assert.ok(b, 'reviewer b line');
+  const b = between(read('skills/code-review/SKILL.md'), 'Reviewer b: spec fidelity', 'Reviewer c:');
   assert.match(b, /Must not change/);
   assert.match(b, /`breaks:`/);
+  assert.match(b, /in addition to/);
 });
 
 test('qa agent walks Must not change', () => {
-  assert.match(read('agents/qa.md'), /Must not change/);
+  assert.match(read('agents/qa.md'), /Must not change[^.]*nothing to walk/);
 });
 
 test('fanout: lane briefs carry Scope and Must not change', () => {
