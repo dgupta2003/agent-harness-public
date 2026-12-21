@@ -82,3 +82,4 @@ gate works, a different feature (out of scope).
 - 2026-12-21 (spiral breaker after review rounds 3-4; approved by the maintainer 2026-12-21): the specific exceptions (siblings, advisor floor
   exception, lane floor line) are replaced by one precedence line: where the Scope rule and an existing rule
   disagree (Security floor, HIGH loop-back, sibling search, gap:), the existing rule wins.
+- 2026-12-21 (#19, #20): the route is for a *pre-existing* defect or an improvement noticed outside Scope, including one on a line the PR changes; a defect the PR introduces stays `breaks:`.

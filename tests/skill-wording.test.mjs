@@ -42,6 +42,9 @@ test('finding tags: the security floor still wins inside Scope rules', () => {
   assert.match(s, /Security floor\.\*\* A HIGH security finding.*?is `breaks` whatever its tag/);
   assert.match(s, /Where this rule and an existing rule disagree \(Security floor, HIGH loop-back, sibling search, `gap:`\), the existing rule wins/);
   assert.doesNotMatch(s, /untouched code outside Scope is an Issue/);
+  // #19: a pre-existing defect or an improvement noticed outside Scope is unrelated:, even on a changed line.
+  assert.match(s, /Any other pre-existing defect or improvement noticed outside Scope, including one on a line this PR changes, is `unrelated:`/);
+  assert.match(s, /\| `unrelated:` \| A real pre-existing defect or improvement outside this change's scope \|/);
 });
 
 test('task skill: PR body repeats Scope and Must not change', () => {
