@@ -30,7 +30,7 @@ const change = (root, files, mv) => {
   if (mv) git(root, 'mv', ...mv);
   for (const f of files)
     put(root, f, f.endsWith('harness.json') // keep the config valid: only its content changes
-      ? JSON.stringify({ prefix: 'p', trunk: 'main', riskPaths: '.claude/risk-paths', note: Math.random() })
+      ? JSON.stringify({ prefix: 'p', trunk: 'main', riskPaths: '.claude/risk-paths', name: String(Math.random()) })
       : `${f} ${Math.random()}\n`);
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'c');

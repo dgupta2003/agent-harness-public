@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -256,6 +256,146 @@ describe('smoke runs', () => {
       const dir = project({ config: { prefix: 'p', trunk: 't', ...ok } });
       assert.equal(run('harness-config', ['get', 'trunk'], dir).status, 0, JSON.stringify(ok));
     }
+  });
+
+  test('harness-config: an unknown or misspelled key fails closed with 2 and names the closest key', () => {
+    for (const [extra, msg] of [
+      [{ mergegate: { enabled: true } }, 'unknown key mergegate (did you mean mergeGate?)'],
+      [{ comands: { test: 'x' } }, 'unknown key comands (did you mean commands?)'],
+      [{ mergeGate: { enable: true } }, 'unknown key mergeGate.enable (did you mean mergeGate.enabled?)'],
+      [{ guardWrite: { steer: { rsik: 'a.md' } } }, 'unknown key guardWrite.steer.rsik (did you mean guardWrite.steer.risk?)'],
+      [{ banner: { status: { header: 'x' } } }, 'unknown key banner.status.header (did you mean banner.status.heading?)'],
+      [{ commands: { tset: 'x' } }, 'unknown key commands.tset (did you mean commands.test?)'],
+      [{ zzzzzzzz: 1 }, 'unknown key zzzzzzzz'],
+    ]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...extra } });
+      const r = run('harness-config', ['get', 'trunk'], dir);
+      assert.equal(r.status, 2, JSON.stringify(extra));
+      assert.ok(r.stderr.includes(msg), `${JSON.stringify(extra)}: ${r.stderr}`);
+    }
+    const noGuess = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', zzzzzzzz: 1 } }));
+    assert.doesNotMatch(noGuess.stderr, /did you mean/);
+    for (const parent of [{ mergeGate: true }, { commands: 'npm test' }, { guardWrite: { steer: [] } }, { gc: null }]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...parent } }));
+      assert.equal(r.status, 2, JSON.stringify(parent));
+      assert.match(r.stderr, /must be an object/, JSON.stringify(parent));
+    }
+  });
+
+  test('harness-config: a value of the wrong type fails closed with 2 (a typo must not switch the gate off)', () => {
+    for (const [extra, msg] of [
+      [{ mergeGate: { enabled: 'yes' } }, 'mergeGate.enabled must be a boolean (got "yes")'],
+      [{ mergeGate: { enabled: 1 } }, 'mergeGate.enabled must be a boolean'],
+      [{ mergeGate: { stages: null } }, 'mergeGate.stages must be an array'],
+      [{ benchmark: { required: 'false' } }, 'benchmark.required must be a boolean'],
+      [{ staleWatch: '.claude' }, 'staleWatch must be an array'],
+      [{ riskPaths: null }, 'riskPaths must be a string'],
+      [{ commands: { test: ['npm', 'test'] } }, 'commands.test must be a string'],
+      [{ backlog: { tracker: true } }, 'backlog.tracker must be a number or a string'],
+    ]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...extra } }));
+      assert.equal(r.status, 2, JSON.stringify(extra));
+      assert.ok(r.stderr.includes(msg), `${JSON.stringify(extra)}: ${r.stderr}`);
+    }
+    assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 1 } })).status, 2, 'required key not a string');
+  });
+
+  test('harness-config: every documented key, the example and this repo config all pass', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const every = {
+      prefix: 'p', name: 'n', trunk: 't', prod: 'main', repo: 'o/r', riskPaths: '.claude/risk-paths', markerPrefix: 'm',
+      contextSource: '.context.md', contextDir: '.claude/context',
+      commands: { test: 'a', lint: 'b', typecheck: 'c', install: 'd' },
+      backlog: { blockerLabel: 'b', tracker: 1 },
+      mergeGate: { enabled: true, stages: ['qa'], naLine: 'n/a' },
+      guardWrite: { block: [], steer: { risk: 'r.md', strict: 's.md' } },
+      retro: { paths: ['src/'] }, staleWatch: ['.claude'], scenarioTests: [{ root: 'e2e', pattern: 'x' }],
+      benchmark: { required: true, since: '2026-12-18' }, advisor: { since: '' },
+      visual: { widths: [375], command: 'x' }, docsPaths: ['docs/**'], gc: { regenerable: ['.next'] },
+      banner: { status: { heading: 'Done' } }, auditAllowlist: '.audit-allowlist.json', minVersion: '0.1.0',
+    };
+    for (const config of [every, JSON.parse(readFileSync(join(root, 'examples/.claude/harness.json'), 'utf8')),
+      JSON.parse(readFileSync(join(root, '.claude/harness.json'), 'utf8'))]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config }));
+      assert.equal(r.status, 0, `${config.prefix}: ${r.stderr}`);
+    }
+  });
+
+  test('harness-config: bare and --help print the usage with every subcommand', () => {
+    for (const args of [[], ['--help']]) {
+      const r = run('harness-config', args, project({ config: null }));
+      assert.equal(r.status, 0, r.stderr);
+      for (const cmd of ['doctor', 'get', 'sh', 'root', 'plugin-root', '--self-check']) assert.ok(r.stdout.includes(cmd), cmd);
+    }
+    assert.equal(run('harness-config', ['nope'], project()).status, 64);
+  });
+
+  describe('harness-config doctor', () => {
+    const version = JSON.parse(readFileSync(join(BIN, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
+    // A PATH with node and git, plus a fake gh exiting `ghExit` (null: no gh at all).
+    const pathWith = (ghExit) => {
+      const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
+      symlinkSync(process.execPath, join(d, 'node'));
+      symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(d, 'git'));
+      if (ghExit !== null) writeFileSync(join(d, 'gh'), `#!/bin/sh\nexit ${ghExit}\n`, { mode: 0o755 });
+      return d;
+    };
+    const doctor = (dir, ghExit = 0) => run('harness-config', ['doctor'], dir, { PATH: pathWith(ghExit) });
+
+    test('no config: says how to start, exit 3', () => {
+      const r = doctor(project({ config: null }));
+      assert.equal(r.status, 3);
+      assert.match(r.stdout, /^fail {2}config: no \.claude\/harness\.json .*"prefix".*"trunk"/);
+    });
+
+    test('invalid config: the reason, exit 2', () => {
+      const r = doctor(project({ config: { prefix: 'p', trunk: 't', mergegate: { enabled: true } } }));
+      assert.equal(r.status, 2);
+      assert.match(r.stdout, /^fail {2}config: .*unknown key mergegate \(did you mean mergeGate\?\)/);
+    });
+
+    test('healthy setup: every line ok, exit 0', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', minVersion: '0.0.1', guardWrite: { steer: { risk: 'steer.md' } } } });
+      put(dir, '.claude/risk-paths', '# c\nsrc/pay/*\n!src/pay/ok.ts\n');
+      put(dir, 'steer.md', 'x');
+      for (const f of readdirSync(BIN)) put(dir, `scripts/harness/${f}`, readFileSync(join(BIN, f), 'utf8'));
+      put(dir, 'scripts/harness/package.json', readFileSync(join(BIN, '..', 'package.json'), 'utf8'));
+      const r = doctor(dir);
+      assert.equal(r.status, 0, r.stdout);
+      assert.doesNotMatch(r.stdout, /^(warn|fail)/m);
+      for (const line of [/^ok {4}config: \.claude\/harness\.json is valid$/m, /^ok {4}required keys: prefix p, trunk t$/m, /^ok {4}repo: none \(merge gate off\)$/m,
+        /^ok {4}riskPaths: 2 globs/m, /^ok {4}guardWrite\.steer\.risk: steer\.md$/m, /^ok {4}gh: signed in/m,
+        new RegExp(`^ok {4}plugin: ${version.replace(/\./g, '\\.')} \\(minVersion 0\\.0\\.1\\)$`, 'm'),
+        /^ok {4}scripts\/harness\/: matches/m])
+        assert.match(r.stdout, line);
+    });
+
+    test('problems: fail lines exit 1; warnings name the fix', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', mergeGate: { enabled: true }, minVersion: '99.0.0',
+        guardWrite: { steer: { strict: 'gone.md' } } } });
+      put(dir, 'scripts/harness/harness-config', 'old');
+      const r = doctor(dir, 1);
+      assert.equal(r.status, 1, r.stdout);
+      for (const line of [/^warn {2}repo: empty while mergeGate\.enabled: every merge will be refused/m,
+        /^fail {2}riskPaths: \.claude\/risk-paths missing/m, /^fail {2}guardWrite\.steer\.strict: gone\.md missing$/m,
+        /^warn {2}gh: not signed in/m, /^fail {2}plugin: .*minVersion is 99\.0\.0/m,
+        /^warn {2}scripts\/harness\/: differs .* in .*harness-config.*package\.json/m])
+        assert.match(r.stdout, line);
+      put(dir, '.claude/risk-paths', '# only comments\n');
+      assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* no globs/m);
+      put(dir, '.claude/risk-paths', 'src/*\n!\n');
+      assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* bare "!"/m);
+      const odd = project({ config: { prefix: 'p', trunk: 't', repo: 'just-a-name' } });
+      assert.match(doctor(odd).stdout, /^warn {2}repo: "just-a-name" is not owner\/name/m);
+    });
+
+    test('no gh: a warning, not a failure', () => {
+      const dir = project();
+      put(dir, '.claude/risk-paths', 'src/*\n');
+      const r = doctor(dir, null);
+      assert.equal(r.status, 0, r.stdout);
+      assert.match(r.stdout, /^warn {2}gh: not installed/m);
+    });
   });
 
   test('audit-gate: allowlist file from config, blocks the rest', () => {
