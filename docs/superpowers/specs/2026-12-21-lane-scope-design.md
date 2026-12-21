@@ -1,6 +1,6 @@
 # Keep each task to its feature (scope as a review check)
 
-Date: 2026-12-21. Status: design, awaiting maintainer approval.
+Date: 2026-12-21. Status: approved by the maintainer 2026-12-21.
 
 ## Why
 In the v0.6.0 wave (#7–#10) child sessions drifted outside the feature they were given. The cost the
