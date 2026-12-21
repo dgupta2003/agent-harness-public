@@ -57,7 +57,8 @@ Your work isn't done until these hold:
   commit it or edit its Status; leave it untracked if you were given a new one.
 - **Sibling grep.** Before fixing, grep every caller of the function or pattern being fixed, not only
   the one the issue names (a fix to one caller leaves its siblings broken). Fix all of them or file
-  the rest as an Issue. Report the grep command and its hits.
+  the rest as an Issue. For every raw or unfiltered read, trace the rows by caller into each imported
+  helper (1-2 hops), not by grepping the field name per file. Report the grep command and its hits, plus the callers and helpers you traced.
 - **Failing-first test on risk paths.** If the diff touches the risk-path list
   (`harness-is-risk-path <files>` exits 0), it must add or change one test that **fails before the fix
   and passes after**. Either commit the test alone, red, before the fix commit, or record its red
