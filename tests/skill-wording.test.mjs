@@ -25,10 +25,10 @@ test('task skill: checkpoint 3 asks about Scope', () => {
 
 test('finding tags: out-of-scope change is breaks, gates are out of scope', () => {
   const s = read('skills/task/finding-tags.md');
-  assert.match(s, /outside the stated Scope is `breaks:`/);
+  assert.match(s, /outside the stated Scope, or a different result for any Must not change item, is `breaks:`/);
   assert.match(s, /gate, stage or process/);
   assert.match(s, /approved `gap:`[^.]*widens Scope[^.]*update the Scope line/);
-  assert.match(s, /gate change[^.]*stop and ask the Owner/);
+  assert.match(s, /unless the task is about that gate: stop and ask the Owner/);
 });
 
 test('finding tags: the security floor still wins inside Scope rules', () => {
@@ -66,5 +66,5 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /Scope/);
   assert.match(s2, /Must not change/);
   assert.match(s2, /ask the orchestrator/);
-  assert.match(s2, /existing rules win where they disagree/);
+  assert.match(s2, /Existing rules win where they disagree/);
 });
