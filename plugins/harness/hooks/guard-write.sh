@@ -107,7 +107,7 @@ shopt -u nocasematch  # steering matches like harness-is-risk-path: case-sensiti
 # strict-path note; anything matched above it gets the risk-path invariants.
 strict_only() {
     local line sec=pay pay=0 strict=0
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in '# @strict-paths'*) sec=strict; continue ;; esac
         line="${line%%#*}"; line="${line//[[:space:]]/}"
         { [ -z "$line" ] || [ "${line:0:1}" = "!" ]; } && continue
