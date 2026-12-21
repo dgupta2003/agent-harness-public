@@ -29,7 +29,8 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
     END { print row }' "$src" | node -e '
       // First cell, markdown-aware: \| is a literal pipe, a | inside a code span (any backtick run
       // closed by a run of the same length) does not end the cell. Cut at 80 characters, marked with ….
-      const s = require("fs").readFileSync(0, "utf8").trim().replace(/^\|/, "");
+      // Capped: an unmatched backtick run rescans the rest, so a huge hostile row must not stall the hook.
+      const s = require("fs").readFileSync(0, "utf8").trim().replace(/^\|/, "").slice(0, 4096);
       let out = "", i = 0;
       while (i < s.length && s[i] !== "|") {
         if (s[i] === "\\" && s[i + 1] === "|") { out += "|"; i += 2; continue; }

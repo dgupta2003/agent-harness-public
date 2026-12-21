@@ -508,17 +508,23 @@ if (skipped && !quiet)
 // Stale entries (worktree dir deleted by hand) that `git worktree prune` drops count as removed too.
 let pruned = 0;
 if (apply) {
+  const count = () => {
+    try {
+      return parsePorcelain(git('worktree', 'list', '--porcelain')).length;
+    } catch {
+      return NaN; // uncountable: the prune still runs, it just is not reported
+    }
+  };
+  const before = count();
   try {
-    const count = () => parsePorcelain(git('worktree', 'list', '--porcelain')).length;
-    const before = count();
     git('worktree', 'prune');
-    pruned = Math.max(0, before - count());
   } catch {
     // prune is housekeeping only
   }
+  pruned = Math.max(0, before - count() || 0);
 }
 // --quiet (SessionStart): one line when something went, nothing otherwise.
 if (quiet) {
   if (removed + pruned + branches)
     console.info(`harness gc: removed ${removed + pruned} worktree(s), ${branches} branch(es)`);
-} else console.info(`${apply ? `removed ${removed}; ` : ''}free disk: ${freeGb(root).toFixed(1)} GB`);
+} else console.info(`${apply ? `removed ${removed + pruned}; ` : ''}free disk: ${freeGb(root).toFixed(1)} GB`);

@@ -104,6 +104,15 @@ describe('harness-worktree-gc --apply --quiet (SessionStart) says what it remove
     assert.equal(r.stdout, 'harness gc: removed 1 worktree(s), 0 branch(es)\n');
     assert.equal(gc('--apply', '--quiet').stdout, '', 'a second run has nothing to say');
   });
+
+  it('--quiet without --apply removes nothing and says nothing', () => {
+    const { root, gc, lane } = setup();
+    lane('feat-c');
+    rmSync(join(root, '.claude', 'worktrees', 'feat-c'), { recursive: true, force: true });
+    const r = gc('--quiet', '--after-merge');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '');
+  });
 });
 
 describe('harness-test-lock (#14)', () => {

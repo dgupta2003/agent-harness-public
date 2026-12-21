@@ -11,6 +11,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -603,6 +604,16 @@ describe('session-banner', () => {
     assert.doesNotMatch((await banner(ok, { FAKE_TOTAL: '1' })).stdout, /merge will be refused/);
     const off = bannerProject('banner-gate-off', { repo: undefined, mergeGate: { enabled: false } }, undefined);
     assert.doesNotMatch((await banner(off, { FAKE_LIST: '1' })).stdout, /merge will be refused/);
+  });
+  it('examples: the tripwire hook is a silent no-op until scripts/harness/ is vendored', async () => {
+    const settings = join(PLUGIN, '..', '..', 'examples', '.claude', 'settings.json');
+    const cmd = JSON.parse(readFileSync(settings, 'utf8')).hooks.SessionStart[0].hooks[0].command;
+    const dir = mkdtempSync(join(tmpdir(), 'trip ex-'));
+    const run = () => exec('sh', ['-c', cmd], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    assert.deepEqual(await run().then((r) => [r.status, r.stdout, r.stderr]), [0, '', '']);
+    mkdirSync(join(dir, 'scripts', 'harness'), { recursive: true });
+    writeFileSync(join(dir, 'scripts', 'harness', 'harness-tripwire'), 'console.log("ran"); process.exit(3)');
+    assert.deepEqual(await run().then((r) => [r.status, r.stdout]), [3, 'ran\n'], 'vendored: runs, keeps its status');
   });
   it('#8: without banner.status the banner names no phase (no guessing)', async () => {
     const p = bannerProject('banner-nostatus', {}, LOG);
