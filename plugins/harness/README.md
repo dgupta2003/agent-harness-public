@@ -22,7 +22,7 @@ Keys (required: `prefix`, `trunk`):
 | `name` | prefix | display name in banners |
 | `trunk` | — | integration branch PRs target (`staging`) |
 | `prod` | `main` | production branch |
-| `repo` | from `git remote origin` | `owner/name`; the merge gate refuses a merge when `gh repo view` resolves another repo, or when this is empty |
+| `repo` | from `git remote origin` (GitHub only: an http(s)/git URL must be `github.com`; an ssh origin may also use `ssh.github.com` or an ssh alias `github.com-<word>`, no dots, trusted by name; owner/name of `[\w.-]`; no `%`; anything else gives empty) | `owner/name`; the merge gate refuses a merge when `gh repo view` resolves another repo, or when this is empty. Other hosts or aliases set it explicitly |
 | `riskPaths` | `.claude/risk-paths` | glob list file; format below |
 | `markerPrefix` | prefix | PR stage markers are `<!-- <markerPrefix>:<stage> -->` |
 | `contextSource` / `contextDir` | `.context.md` / `.claude/context` | context log and generated fragments |
@@ -37,7 +37,7 @@ Keys (required: `prefix`, `trunk`):
 | `staleWatch` | `.claude` | pathspecs compared with `origin/<trunk>` for the HARNESS STALE banner |
 | `scenarioTests` | `[]` | extra scenario-test locations: `[{"root": "e2e", "pattern": "<regex>"}]` |
 | `benchmark.required` / `benchmark.since` | `true` / `2026-12-18` | new specs (not `*.plan.md`) and change proposals dated on/after `since` need `## Benchmark` (`n/a: <reason>` allowed for fixes) |
-| `advisor.since` | none (every dated spec) | specs and change proposals dated on/after this need `## Advisor review` (`harness-spec-advisor-check`); older ones are exempt |
+| `advisor.since` | none (every dated spec) | specs and change proposals dated on/after this need `## Advisor review` (`harness-spec-advisor-check`); older ones are exempt. Must be a real `YYYY-MM-DD` date or `""`, as must `benchmark.since`, and `advisor`/`benchmark` must be objects: anything else makes the config invalid (exit 2) |
 | `visual.widths` / `visual.command` | `[375, 768, 1440]` / none | widths `/harness:visual-pass` measures; a project command that runs its own screenshot/audit suite |
 | `docsPaths` | `specs/**`, `docs/**`, root `*.md` (+ `contextSource`) | paths `harness-docs-only` treats as unable to change behaviour (merge-gate advisor carry, pre-push skip). A docs path must also be a plain, non-executable file with a document/image extension (md, txt, rst, adoc, png, jpg, gif, webp). Never docs: the risk list, any dot-directory, `.claude/`/`.githooks/`/`.github/` at any depth, `scripts/harness/`, `plugins/`, agent instruction files, files `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` import with `@path` |
 | `commands.install` | `npm ci` if `package.json` | how `harness-lane` installs dependencies when it cannot clone the main checkout's; runs with the Node major pinned in `.nvmrc` / `.node-version` (newest nvm match) |

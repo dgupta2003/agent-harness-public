@@ -2,7 +2,8 @@
 // Reads the project's .claude/harness.json — the one per-project config every hook, script and
 // skill in this plugin uses. Three states:
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
-//   exit 2  harness.json unreadable/invalid or a required key missing: callers fail closed.
+//   exit 2  harness.json unreadable/invalid, a required key missing, a non-object advisor/benchmark or a
+//           *.since that is not a real YYYY-MM-DD date or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Usage:
 //   harness-config root                      project root
@@ -44,15 +45,61 @@ const defaults = (c, root) => ({
 
 function repoFromGit(root) {
   try {
-    const url = execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    // Last two path segments: https, git@host:, ssh://, host aliases (git@github.com-work:o/r), user@, trailing /.
-    return url.match(/([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1] ?? '';
+    return repoFromUrl(
+      execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim()
+    );
   } catch {
     return '';
   }
+}
+
+// `owner/name` from a GitHub origin (#3). An allow-list grammar, not a deny-list: every part must
+// match or the result is '' and the merge gate fails closed (set `repo` explicitly instead).
+//   user  optional `name@` (word chars, `.`, `~`, `-`); only http(s) may add `:token`. Never `%`: git
+//         percent-decodes ssh:// and git:// URLs before it finds the host, so `ssh://evil:%2F@github.com/o/r`
+//         goes to `evil`. No password in ssh forms (git splits scp-like `evil:x@github.com:o/r` at the first
+//         colon) and no user in git:// URLs. tests/bin.test.mjs checks accepted ssh origins against git.
+//   host  http(s)/git URLs (a real DNS host): exactly github.com. ssh origins (`ssh://` or scp-like
+//         `user@host:`): also ssh.github.com (ssh over port 443) or an ~/.ssh/config alias named
+//         `github.com-<word>` (word chars and `-`; no dots, so `github.com-evil.com` is not one).
+//   path  exactly owner/name of `[\w.-]`, neither dot-only nor `.git`, optional `.git` and trailing `/`.
+const HTTP_USER = '(?:[\\w.~-]+(?::[\\w.~-]*)?@)?';
+const SSH_USER = '(?:[\\w.~-]+@)?';
+const NAME = '([\\w.-]+\\/[\\w.-]+?)(?:\\.git)?\\/?';
+const SSH_HOST = '(?:(?:ssh\\.)?github\\.com|github\\.com-[\\w-]+)';
+const ORIGIN = [
+  new RegExp(`^https?:\\/\\/${HTTP_USER}github\\.com(?::\\d+)?\\/${NAME}$`, 'i'),
+  new RegExp(`^git:\\/\\/github\\.com(?::\\d+)?\\/${NAME}$`, 'i'),
+  new RegExp(`^ssh:\\/\\/${SSH_USER}${SSH_HOST}(?::\\d+)?\\/${NAME}$`, 'i'),
+  new RegExp(`^${SSH_USER}${SSH_HOST}:${NAME}$`, 'i'),
+];
+export function repoFromUrl(url) {
+  const repo = ORIGIN.map((re) => url.match(re)?.[1]).find(Boolean);
+  return repo && !repo.split('/').some((p) => /^(?:\.+|\.git)$/i.test(p)) ? repo : '';
+}
+
+// `*.since` cutoffs are compared as strings against `YYYY-MM-DD-` file names, so a non-date would
+// silently exempt every spec (fails open, #3). '' means "every dated spec". The parents must be
+// objects: `"benchmark": [1]` would otherwise replace the default and switch the rule off.
+const SINCE_KEYS = ['advisor.since', 'benchmark.since'];
+const isDate = (v) =>
+  typeof v === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) &&
+  new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+function badConfig(c) {
+  for (const k of ['advisor', 'benchmark'])
+    if (k in c && (!c[k] || typeof c[k] !== 'object' || Array.isArray(c[k])))
+      return `${k} must be an object like { "since": "YYYY-MM-DD" } (got ${JSON.stringify(c[k])})`;
+  for (const k of SINCE_KEYS) {
+    const v = get(c, k);
+    if (v !== undefined && v !== '' && !isDate(v))
+      return `${k} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(v)})`;
+  }
+  return '';
 }
 
 export function projectRoot(env = process.env, cwd = process.cwd()) {
@@ -82,6 +129,8 @@ export function load(root) {
     return { state: 'invalid', error: `${file}: not a JSON object` };
   const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]);
   if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
+  const bad = badConfig(c);
+  if (bad) return { state: 'invalid', error: `${file}: ${bad}` };
   return { state: 'ok', config: merge(defaults(c, root), c) };
 }
 
@@ -140,6 +189,17 @@ function selfCheck() {
   assert(c.benchmark.required === true && c.visual.widths.length === 3, 'benchmark on by default; visual widths');
   assert(fmt(['a', 'b'], ' ') === 'a b' && shq("it's") === `'it'\\''s'`, 'formatting');
   assert(load('/nonexistent').state === 'off', 'absent file is off');
+  assert(repoFromUrl('git@github.com:o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r/') === 'o/r', 'GitHub origins');
+  assert(repoFromUrl('https://evil.com/o/r') === '' && repoFromUrl('git@github.com.evil.com:o/r') === '', 'other hosts give empty');
+  assert(repoFromUrl('https://github.com-evil.com/o/r') === '' && repoFromUrl('git@github.com-x.evil.com:o/r') === '', 'no dotted aliases, no aliases over https');
+  assert(repoFromUrl('https://evil.com#@github.com/o/r') === '' && repoFromUrl('https://evil.com\\@github.com/o/r') === '' && repoFromUrl('git@github.com:o/..') === '', 'no userinfo host tricks, no dot names');
+  assert(repoFromUrl('evil:x@github.com:o/r') === '' && repoFromUrl('git@github.com:o/.git') === '', 'no password in scp form; no .git name');
+  assert(repoFromUrl('ssh://evil.example:%2F@github.com/o/r') === '' && repoFromUrl('git://x@github.com/o/r') === '', 'no % or password in ssh/git URLs');
+  assert(repoFromUrl('https://x-access-token:ghp_ab@github.com/o/r.git') === 'o/r' && repoFromUrl('https://github.com/o/r;x') === '', 'token passwords; junk names');
+  assert(repoFromUrl('ssh://git@ssh.github.com:443/o/r.git') === 'o/r' && repoFromUrl('git@github.com-work:o/r') === 'o/r', 'ssh 443 and aliases');
+  assert(!badConfig({ advisor: { since: '2026-10-15' } }) && !badConfig({ advisor: { since: '' } }) && !badConfig({}), 'dates and "" pass');
+  assert(badConfig({ advisor: { since: 'never' } }).startsWith('advisor.since') && badConfig({ benchmark: { since: 1 } }), 'non-dates fail');
+  assert(badConfig({ advisor: { since: '2026-02-31' } }) && badConfig({ benchmark: [1] }).startsWith('benchmark must'), 'impossible dates and non-object parents fail');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
   console.log('harness-config self-check ok');

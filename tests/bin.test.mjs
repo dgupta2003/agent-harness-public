@@ -175,6 +175,89 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: ssh aliases and GitHub ssh-over-443 still give owner/name (#3)', () => {
+    for (const url of ['ssh://git@ssh.github.com:443/o/r.git', 'ssh://git@github.com-work/o/r',
+      'git@github.com-work_2:o/r.git', 'https://GitHub.com/o/r', 'git://github.com/o/r',
+      'https://x-access-token:ghp_ab_1@github.com/o/r.git', 'https://github.com:443/o/r', 'ssh://git@github.com:22/o/r',
+      'https://github.com/o/r.git/', 'http://github.com/o/r', 'git@ssh.github.com:o/r']) {
+      const dir = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
+      assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), 'o/r', url);
+    }
+    const dotted = project({ config: { prefix: 'p', trunk: 't' } });
+    execFileSync('git', ['-C', dotted, 'remote', 'add', 'origin', 'git@github.com:o.x/r-y_z.git']);
+    assert.equal(run('harness-config', ['get', 'repo'], dotted).stdout.trim(), 'o.x/r-y_z');
+    const dotgithub = project({ config: { prefix: 'p', trunk: 't' } });
+    execFileSync('git', ['-C', dotgithub, 'remote', 'add', 'origin', 'https://github.com/o/.github']);
+    assert.equal(run('harness-config', ['get', 'repo'], dotgithub).stdout.trim(), 'o/.github');
+  });
+
+  test('harness-config: repo is empty (gate fails closed) for an origin that is not GitHub (#3)', () => {
+    for (const url of ['https://evil.com/o/r.git', 'git@gitlab.com:o/r.git', 'ssh://git@evil.example/o/r',
+      'https://github.com.evil.com/o/r', 'git@my-alias:o/r.git', 'r', '/srv/git/o/r.git',
+      'https://github.com-evil.com/o/r', 'https://github.com-work/o/r', 'ssh://git@github.com-x.evil.com/o/r',
+      'git@github.com-x.evil.com:o/r', 'git@github.com:o/r/extra', 'https://evil.com#@github.com/o/r',
+      'https://evil.com?@github.com/o/r', 'git@github.com:o/..', 'git@github.com:./.',
+      'https://evil.com\\@github.com/o/r', 'https://github.com/o/r;x', 'git@github.com:o/r@x',
+      'https://github.com/o/r%0a', 'https://evil.com;@github.com/o/r',
+      'evil:x@github.com:o/r', 'evil.com:x@github.com:o/r', 'x:y@github.com-w:o/r', 'git@github.com:o/.git',
+      'ssh://evil.example:%2F@github.com/o/r', 'ssh://x:%40evil.example%2F@github.com/o/r',
+      'git://127.0.0.1:%2F@github.com/o/r', 'git://x@github.com/o/r', 'ssh://git:pw@github.com/o/r',
+      'https://x-access-token:ghp_a%23b@github.com/o/r.git', 'https://github.com/o%2Fr']) {
+      const dir = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
+      assert.equal(run('harness-config', ['get', 'repo'], dir).stdout.trim(), '', url);
+    }
+  });
+
+  // The property behind #3, checked against git itself: every ssh or scp-like origin repoFromUrl accepts
+  // makes git connect to a GitHub host. A stub GIT_SSH records the destination git hands to ssh.
+  test('harness-config: an accepted ssh origin is one git really sends to GitHub (#3)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-ssh-'));
+    const stub = join(dir, 'ssh');
+    writeFileSync(stub, '#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_OUT"\nexit 1\n', { mode: 0o755 });
+    const corpus = ['git@github.com:o/r.git', 'ssh://git@github.com:22/o/r', 'ssh://git@ssh.github.com:443/o/r.git',
+      'git@github.com-work:o/r', 'ssh://git@github.com-work/o/r', 'github.com:o/r', 'org-name@github.com:o/r',
+      'ssh://evil.example:%2F@github.com/o/r', 'ssh://x:%40evil.example%2F@github.com/o/r', 'evil:x@github.com:o/r',
+      'ssh://evil.com@github.com/o/r', 'ssh://github.com@evil.com/o/r', 'git@evil.com:github.com/o/r',
+      'ssh://git@github.com%2F@evil.com/o/r', 'ssh://[github.com]/o/r', 'ssh://git@github.com:22@evil.com/o/r'];
+    const HOST = /^(?:[\w.~-]+@)?(?:(?:ssh\.)?github\.com|github\.com-[\w-]+)$/i;
+    let accepted = 0;
+    for (const url of corpus) {
+      const repo = project({ config: { prefix: 'p', trunk: 't' } });
+      execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', url]);
+      if (!run('harness-config', ['get', 'repo'], repo).stdout.trim()) continue;
+      accepted++;
+      const out = join(dir, 'argv');
+      writeFileSync(out, '');
+      spawnSync('git', ['-C', repo, 'ls-remote', 'origin'], {
+        env: { ...baseEnv, GIT_SSH: stub, GIT_SSH_VARIANT: 'ssh', STUB_OUT: out }, encoding: 'utf8',
+      });
+      const argv = readFileSync(out, 'utf8').split('\n').filter(Boolean);
+      const host = argv[argv.findIndex((a) => a.startsWith('git-upload-pack')) - 1];
+      assert.match(host ?? '(git refused)', HOST, `${url} -> ssh ${argv.join(' ')}`);
+    }
+    assert.ok(accepted >= 7, `positive controls accepted (${accepted})`);
+  });
+
+  test('harness-config: a since that is not a YYYY-MM-DD date fails closed with 2 (#3)', () => {
+    for (const bad of [{ advisor: { since: 'never' } }, { advisor: { since: '9999' } },
+      { advisor: { since: 20261015 } }, { advisor: { since: '2026-13-01' } }, { benchmark: { since: '2026-1-5' } },
+      { advisor: { since: '2026-02-31' } }, { advisor: { since: null } }, { benchmark: [1] },
+      { benchmark: 'never' }, { advisor: 'x' }]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...bad } });
+      for (const t of ['harness-config', 'harness-spec-advisor-check']) {
+        const r = run(t, t === 'harness-config' ? ['get', 'trunk'] : [], dir);
+        assert.equal(r.status, 2, `${t} ${JSON.stringify(bad)}`);
+        assert.match(r.stderr, /since/, t);
+      }
+    }
+    for (const ok of [{ advisor: { since: '2026-10-15' } }, { advisor: { since: '' } }, {}]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...ok } });
+      assert.equal(run('harness-config', ['get', 'trunk'], dir).status, 0, JSON.stringify(ok));
+    }
+  });
+
   test('audit-gate: allowlist file from config, blocks the rest', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
     const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });
