@@ -350,7 +350,8 @@ const tryJson = (a) => {
   }
 };
 
-/** Delete a merged branch locally and on origin once its worktree is gone. Never throws. */
+/** Delete a merged branch locally and on origin once its worktree is gone. Never throws.
+ * Returns 1 when the local branch was deleted, else 0. */
 function pruneBranch(branch, head, quiet) {
   let remoteSha;
   try {
@@ -392,18 +393,20 @@ function pruneBranch(branch, head, quiet) {
   });
   if (decision.startsWith('keep: ')) {
     if (!quiet) console.info(`keep branch ${branch}: ${decision.slice(6)}`);
-    return;
+    return 0;
   }
+  let deleted = 0;
   try {
     git('branch', '-D', branch);
-    console.info(`deleted local branch ${branch}`);
+    deleted = 1;
+    if (!quiet) console.info(`deleted local branch ${branch}`);
   } catch (err) {
     console.error(`could not delete local branch ${branch}: ${err.message.split('\n')[0]}`);
   }
-  if (decision === 'local') return; // origin's ref is already gone
+  if (decision === 'local') return deleted; // origin's ref is already gone
   if (!repo) {
     console.error(`could not delete origin/${branch}: no repo (set repo in .claude/harness.json)`);
-    return;
+    return deleted;
   }
   try {
     // gh api, never `git push --delete` (the pre-push hook runs the full gate set).
@@ -412,13 +415,15 @@ function pruneBranch(branch, head, quiet) {
       ['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${branch}`],
       CALL_TIMEOUT
     );
-    console.info(`deleted origin/${branch}`);
+    if (!quiet) console.info(`deleted origin/${branch}`);
   } catch (err) {
     console.error(`could not delete origin/${branch}: ${err.message.split('\n')[0]}`);
   }
+  return deleted;
 }
 
 let removed = 0;
+let branches = 0;
 let worktrees = [];
 try {
   worktrees = parsePorcelain(git('worktree', 'list', '--porcelain'));
@@ -486,24 +491,32 @@ for (const wt of worktrees) {
   try {
     git('worktree', 'remove', '--force', wt.path);
     removed++;
-    console.info(`removed ${name} (${wt.branch ?? 'detached'})`);
+    if (!quiet) console.info(`removed ${name} (${wt.branch ?? 'detached'})`);
   } catch (err) {
     console.error(`could not remove ${name}: ${err.message.split('\n')[0]}`);
     continue;
   }
   // Branch prune is tied to the worktree removed just above, never to a bare branch.
-  if (prunesBranch(wt, afterMerge)) pruneBranch(wt.branch, wt.head, quiet);
+  if (prunesBranch(wt, afterMerge)) branches += pruneBranch(wt.branch, wt.head, quiet);
 }
 if (skipped && !quiet)
   console.info(
     `keep   ${skipped} worktree(s): not examined, over the ${BUDGET_MS / 1000} s budget`
   );
+// Stale entries (worktree dir deleted by hand) that `git worktree prune` drops count as removed too.
+let pruned = 0;
 if (apply) {
   try {
+    const count = () => parsePorcelain(git('worktree', 'list', '--porcelain')).length;
+    const before = count();
     git('worktree', 'prune');
+    pruned = Math.max(0, before - count());
   } catch {
     // prune is housekeeping only
   }
 }
-if (!quiet || removed)
-  console.info(`${apply ? `removed ${removed}; ` : ''}free disk: ${freeGb(root).toFixed(1)} GB`);
+// --quiet (SessionStart): one line when something went, nothing otherwise.
+if (quiet) {
+  if (removed + pruned + branches)
+    console.info(`harness gc: removed ${removed + pruned} worktree(s), ${branches} branch(es)`);
+} else console.info(`${apply ? `removed ${removed}; ` : ''}free disk: ${freeGb(root).toFixed(1)} GB`);
