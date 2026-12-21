@@ -73,10 +73,10 @@ export function npmLockMatches(lockText, hiddenText) {
     if (!hidden || typeof hidden !== 'object') return false;
     const same = (a, b, f) => a[f] === undefined || b[f] === undefined || a[f] === b[f];
     for (const [k, h] of Object.entries(hidden)) {
-      const l = lock[k];
+      const l = Object.hasOwn(lock, k) ? lock[k] : undefined; // own keys only: no __proto__ / toString
       if (!l || l.version !== h.version || !same(l, h, 'integrity') || !same(l, h, 'resolved')) return false;
     }
-    return Object.entries(lock).every(([k, l]) => k === '' || k in hidden || l.optional === true || l.devOptional === true);
+    return Object.entries(lock).every(([k, l]) => k === '' || Object.hasOwn(hidden, k) || l.optional === true || l.devOptional === true);
   } catch {
     return false;
   }
@@ -266,6 +266,11 @@ function selfCheck() {
   assert(npmLockMatches(lockT, 'garbage') === false && npmLockMatches(lockT, 'null') === false, 'npm bad hidden');
   assert(npmLockMatches(lockT, '{"packages":{"a":null}}') === false && npmLockMatches(lockT, '{}') === false, 'npm null entry / no packages');
   assert(npmLockMatches('garbage', hidT({})) === false && npmLockMatches(L({ a: null }), '{"packages":{}}') === false, 'npm bad lock');
+  // raw text: JSON.parse makes "__proto__" an own key (an object literal would set the prototype instead)
+  const protoHid = `{"packages":{"node_modules/dep":${JSON.stringify(dep)},"__proto__":{}}}`;
+  assert(npmLockMatches(L({ 'node_modules/dep': dep }), protoHid) === false, 'npm __proto__ record key');
+  assert(npmLockMatches(L({ 'node_modules/dep': dep }), '{"packages":{"__proto__":{}}}') === false, 'npm only __proto__ record key');
+  assert(npmLockMatches(L({ 'node_modules/dep': dep, toString: { version: '1' } }), hidT({})) === false, 'npm toString lock key');
   assert(npmLockMatches('{"lockfileVersion":1}', 'garbage') === false && npmLockMatches('{"lockfileVersion":1}', 'null') === false, 'v1 lock, bad hidden => install');
   assert(npmLockMatches('{"lockfileVersion":1}', hidT({})) === null && npmLockMatches('{}', '{}') === null, 'npm v1 lock => mtime rule');
   assert(pinnedMajor('22\n') === '22' && pinnedMajor('v22.23.3') === '22' && pinnedMajor('22.1') === '22', 'pin parse');
