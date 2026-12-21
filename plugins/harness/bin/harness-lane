@@ -12,8 +12,10 @@
 //    refuses if the path or the local branch already exists.
 // 4. contextSource present in the worktree -> run harness-gen-context there (failure only warns).
 // 5. Dependencies (skip with --no-deps): if the worktree's lockfile is byte-identical to the main
-//    checkout's and <main>/node_modules is a real dir, clone it copy-on-write (cp -c on APFS,
-//    cp --reflink=auto on GNU) — never a symlink. Else commands.install, else `npm ci` if package.json.
+//    checkout's, <main>/node_modules is a real dir and was installed from that lockfile (npm: the
+//    lockfile's content matches node_modules/.package-lock.json; pnpm/yarn: the install record is at
+//    least as new as the lockfile), clone it copy-on-write (cp -c on APFS, cp --reflink=auto on GNU) —
+//    never a symlink. Else commands.install, else `npm ci` if package.json.
 //    The install runs with the Node the project pins (.nvmrc / .node-version major, newest nvm match;
 //    a pinned major that is not installed stops the lane before installing, #25).
 // Progress goes to stderr; the worktree's absolute path is the LAST line of stdout.
@@ -27,8 +29,9 @@ import { load } from './harness-config';
 
 export const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb'];
 // The record a package manager writes into node_modules on install (review #23, finding 6): clone only
-// when it exists and is at least as new as the main checkout's lockfile, i.e. node_modules was installed
-// from that lockfile. No known record (bun) => always install.
+// when node_modules was installed from the main checkout's lockfile. npm: decided by content
+// (npmLockMatches), since a branch switch rewrites the lockfile and bumps its mtime. pnpm/yarn: the record
+// is at least as new as the lockfile. No known record (bun) => always install.
 export const INSTALL_RECORD = {
   'package-lock.json': ['.package-lock.json'],
   'pnpm-lock.yaml': ['.modules.yaml'],
@@ -54,6 +57,26 @@ export function newestMatching(versionDirs, major) {
 
 export function installedFrom(lockMtime, recordMtimes) {
   return recordMtimes.some((m) => m >= lockMtime);
+}
+// Pure: does npm's hidden lockfile (node_modules/.package-lock.json) describe the same install as the
+// lockfile? null = the lockfile has no `packages` (lockfileVersion 1): can't tell, use the mtime rule.
+// Every installed package must match the lockfile's version / integrity / resolved; a lockfile package
+// may be absent only if optional (platform-specific). A missing dev package (--omit=dev) => not fresh.
+export function npmLockMatches(lockText, hiddenText) {
+  try {
+    const lock = JSON.parse(lockText).packages;
+    if (!lock || typeof lock !== 'object') return null;
+    const hidden = JSON.parse(hiddenText).packages;
+    if (!hidden || typeof hidden !== 'object') return false;
+    const same = (a, b, f) => a[f] === undefined || b[f] === undefined || a[f] === b[f];
+    for (const [k, h] of Object.entries(hidden)) {
+      const l = lock[k];
+      if (!l || l.version !== h.version || !same(l, h, 'integrity') || !same(l, h, 'resolved')) return false;
+    }
+    return Object.entries(lock).every(([k, l]) => k === '' || k in hidden || l.optional === true || l.devOptional === true);
+  } catch {
+    return false;
+  }
 }
 export const laneDir = (branch) => branch.replace(/\//g, '-');
 
@@ -147,13 +170,25 @@ function deps(root, wt, configured) {
       return null;
     }
   };
-  const fresh =
-    lock &&
+  const read = (f) => {
+    try {
+      return readFileSync(f, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const byMtime = () =>
     installedFrom(
       mtime(join(root, lock)) ?? Infinity,
       INSTALL_RECORD[lock].map((r) => mtime(join(src, r))).filter((m) => m !== null)
     );
-  if (lock && realDir && !fresh) say(`node_modules has no install record newer than ${lock}; installing instead of cloning`);
+  let fresh = false;
+  if (lock === 'package-lock.json') {
+    const hidden = read(join(src, '.package-lock.json'));
+    const m = hidden === null ? false : npmLockMatches(read(join(root, lock)), hidden);
+    fresh = m === null ? byMtime() : m;
+  } else if (lock) fresh = byMtime();
+  if (lock && realDir && !fresh) say(`node_modules does not match ${lock}; installing instead of cloning`);
   if (lock && realDir && fresh) {
     if (ok('cp', ['-c', '-R', src, dst]) || ok('cp', ['-R', '--reflink=auto', src, dst]))
       return say(`node_modules cloned (${lock} matches)`);
@@ -214,6 +249,21 @@ function selfCheck() {
   );
   assert(cloneLock({ 'pnpm-lock.yaml': p(true, true, true) }) === 'pnpm-lock.yaml', 'later lockfile in order');
   assert(installedFrom(100, [100]) && installedFrom(100, [5, 200]) && !installedFrom(100, [50]) && !installedFrom(100, []), 'install record freshness');
+  const L = (pk) => JSON.stringify({ lockfileVersion: 3, packages: pk });
+  const dep = { version: '1.0.0', integrity: 'sha512-a', resolved: 'https://r/dep.tgz' };
+  const lockT = L({ '': { name: 'x' }, 'node_modules/dep': dep, 'node_modules/o': { version: '1', optional: true }, 'node_modules/d': { version: '1', devOptional: true } });
+  const hidT = (over) => L({ 'node_modules/dep': { ...dep, ...over } });
+  assert(npmLockMatches(lockT, hidT({})) === true, 'npm lock match (missing optional/devOptional ok)');
+  assert(npmLockMatches(lockT, hidT({ version: '0.9.0' })) === false, 'npm version diff');
+  assert(npmLockMatches(lockT, hidT({ integrity: 'sha512-b' })) === false, 'npm integrity diff');
+  assert(npmLockMatches(lockT, hidT({ resolved: 'https://r/other.tgz' })) === false, 'npm resolved diff');
+  assert(npmLockMatches(L({ 'node_modules/dep': dep, 'node_modules/n': { version: '1' } }), hidT({})) === false, 'npm missing non-optional');
+  assert(npmLockMatches(L({ 'node_modules/dep': dep, 'node_modules/v': { version: '1', dev: true } }), hidT({})) === false, 'npm missing dev');
+  assert(npmLockMatches(L({ 'node_modules/dep': dep }), L({ 'node_modules/dep': dep, 'node_modules/x': { version: '1' } })) === false, 'npm extra hidden key');
+  assert(npmLockMatches(lockT, 'garbage') === false && npmLockMatches(lockT, 'null') === false, 'npm bad hidden');
+  assert(npmLockMatches(lockT, '{"packages":{"a":null}}') === false && npmLockMatches(lockT, '{}') === false, 'npm null entry / no packages');
+  assert(npmLockMatches('garbage', hidT({})) === false && npmLockMatches(L({ a: null }), '{"packages":{}}') === false, 'npm bad lock');
+  assert(npmLockMatches('{"lockfileVersion":1}', hidT({})) === null && npmLockMatches('{}', '{}') === null, 'npm v1 lock => mtime rule');
   assert(pinnedMajor('22\n') === '22' && pinnedMajor('v22.23.3') === '22' && pinnedMajor('22.1') === '22', 'pin parse');
   assert(pinnedMajor('lts/*') === null && pinnedMajor('node') === null, 'aliases not resolved');
   assert(newestMatching(['v20.1.0', 'v22.1.0', 'v22.10.2', 'v22.9.0'], '22') === 'v22.10.2', 'numeric sort');
