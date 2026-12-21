@@ -15,7 +15,15 @@ const git = (cwd, ...a) => {
 };
 
 // bare origin + a clone (the main checkout) with harness.json, package.json, package-lock.json, .context.md
-const project = ({ harness = true, context = false } = {}) => {
+// lockName/lock/record/hidden override the lockfile and npm's install record (defaults keep the old fixture).
+const project = ({
+  harness = true,
+  context = false,
+  lockName = 'package-lock.json',
+  lock = '{"lockfileVersion":3}\n',
+  record = '.package-lock.json',
+  hidden = '{}\n',
+} = {}) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'lane-')));
   const origin = join(base, 'origin.git');
   const main = join(base, 'main');
@@ -32,7 +40,7 @@ const project = ({ harness = true, context = false } = {}) => {
     );
   }
   writeFileSync(join(main, 'package.json'), '{"name":"x"}\n');
-  writeFileSync(join(main, 'package-lock.json'), '{"lockfileVersion":3}\n');
+  writeFileSync(join(main, lockName), lock);
   if (context) writeFileSync(join(main, '.context.md'), '# L\n## Phase 1 — a\nx\n');
   git(main, 'add', '-A');
   git(main, 'commit', '-q', '-m', 'init');
@@ -40,7 +48,7 @@ const project = ({ harness = true, context = false } = {}) => {
   mkdirSync(join(main, 'node_modules', 'dep'), { recursive: true });
   writeFileSync(join(main, 'node_modules', 'dep', 'index.js'), 'x');
   // npm's install record, written after the lockfile: node_modules matches it
-  writeFileSync(join(main, 'node_modules', '.package-lock.json'), '{}\n');
+  writeFileSync(join(main, 'node_modules', record), hidden);
   return main;
 };
 const run = (cwd, ...a) => spawnSync(TOOL, a, { cwd, encoding: 'utf8', env });
@@ -188,5 +196,55 @@ describe('harness-lane uses the Node version the project pins (#25)', () => {
     assert.equal(r2.status, 0, r2.stderr);
     assert.equal(used(r2), ambient);
     assert.match(r2.stderr, /lts\/\*/);
+  });
+});
+
+describe('harness-lane decides npm freshness by lockfile content, not mtime', () => {
+  const LOCK = { lockfileVersion: 3, packages: { '': { name: 'x' }, 'node_modules/dep': { version: '1.0.0', integrity: 'sha512-a' } } };
+  const HIDDEN = { lockfileVersion: 3, packages: { 'node_modules/dep': { version: '1.0.0', integrity: 'sha512-a' } } };
+  // lockNewer: the lockfile is 1 h newer than the install record; else the record is 1 h newer.
+  const setTimes = (main, lockName, record, lockNewer) => {
+    const now = new Date();
+    const hourAgo = new Date(Date.now() - 3600_000);
+    const [rec, lk] = lockNewer ? [hourAgo, now] : [now, hourAgo];
+    utimesSync(join(main, 'node_modules', record), rec, rec);
+    utimesSync(join(main, lockName), lk, lk);
+  };
+  const cloned = (r) => {
+    assert.equal(r.status, 0, r.stderr);
+    const wt = lastLine(r.stdout);
+    return existsSync(join(wt, 'node_modules', 'dep', 'index.js')) && !existsSync(join(wt, 'installed-marker'));
+  };
+  const installed = (r) => {
+    assert.equal(r.status, 0, r.stderr);
+    return existsSync(join(lastLine(r.stdout), 'installed-marker'));
+  };
+
+  it('matching content clones even when the lockfile is newer than the install record (branch switch)', () => {
+    const main = project({ lock: JSON.stringify(LOCK), hidden: JSON.stringify(HIDDEN) });
+    setTimes(main, 'package-lock.json', '.package-lock.json', true);
+    assert.ok(cloned(run(main, 'm1')), 'identical content => clone');
+  });
+  it('differing content installs even when the install record is newer', () => {
+    const stale = { lockfileVersion: 3, packages: { 'node_modules/dep': { version: '0.9.0', integrity: 'sha512-a' } } };
+    const main = project({ lock: JSON.stringify(LOCK), hidden: JSON.stringify(stale) });
+    setTimes(main, 'package-lock.json', '.package-lock.json', false);
+    assert.ok(installed(run(main, 'm2')), 'version mismatch => install');
+  });
+  it('an optional package absent from node_modules still clones', () => {
+    const lock = structuredClone(LOCK);
+    lock.packages['node_modules/fsevents'] = { version: '2.3.3', optional: true };
+    const main = project({ lock: JSON.stringify(lock), hidden: JSON.stringify(HIDDEN) });
+    setTimes(main, 'package-lock.json', '.package-lock.json', true);
+    assert.ok(cloned(run(main, 'm3')), 'missing optional dep => clone');
+  });
+  it('pnpm keeps the mtime rule', () => {
+    const opts = { lockName: 'pnpm-lock.yaml', lock: 'lockfileVersion: 9\n', record: '.modules.yaml', hidden: 'x: 1\n' };
+    const old = project(opts);
+    setTimes(old, 'pnpm-lock.yaml', '.modules.yaml', true);
+    assert.ok(installed(run(old, 'p1')), 'record older than pnpm-lock.yaml => install');
+    const fresh = project(opts);
+    setTimes(fresh, 'pnpm-lock.yaml', '.modules.yaml', false);
+    assert.ok(cloned(run(fresh, 'p2')), 'record newer => clone');
   });
 });
