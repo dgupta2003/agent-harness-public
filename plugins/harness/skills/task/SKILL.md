@@ -111,7 +111,7 @@ marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accoun
   re-runs the affected stages, and checkpoint 3 runs again on the new head. Each docs-only push
   can cancel or restart CI (per the project's workflow), and the merge waits for the fresh run, so
   batch them: commit the Stage 5 docs changes and any checkpoint 3 fixes that are docs-only
-  (`harness-docs-only <pushed head> HEAD` exits 0) as you go, and push once, as the last push.
+  (`harness-docs-only <pushed head> <branch>` exits 0) as you go, and push once, as the last push.
 - **Any HIGH-severity security finding**: loop straight back to **harness:developer** on the same
   branch without asking, then re-run the affected review. Report the loop, don't request
   permission for it.
@@ -155,7 +155,7 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
-Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> HEAD` exits 0) for the
+Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> <branch>` exits 0) for the
 single final push (see Stage 6).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as
 `<!-- <mp>:advisor <sha> -->` (head sha, 7 or more characters; the marker must start its own
@@ -344,8 +344,8 @@ head) in one push. Wait for `gh pr checks <PR>` to pass on the new head; merge-g
 advisor marker across it. Nothing goes to the user for merge while a commit is still unpushed.
 
 Present a readiness summary for that final head: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
-docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the head, or its skipped form off risk
-paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
+docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the pushed head it reviewed, carried across
+the docs-only final push, or its skipped form off risk paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
 checked), plus any outstanding manual ops steps and the issue numbers this branch resolves
 (`Closes #NN` in the merge commit; on a non-default trunk it won't auto-close, so you close it by
 hand after the merge). Then tell the user the branch is ready for manual review and merge.
