@@ -620,6 +620,16 @@ describe('session-banner', () => {
     assert.match(line, /last done: a31mbc de fghi \| branch:/);
     assert.doesNotMatch(line, /[\p{Cc}\p{Cf}]/u);
   });
+  it('last done: default-ignorable characters (variation selectors, fillers) are stripped too (#12 security review)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const vs17 = String.fromCodePoint(0xe0100);
+    const cell = `a\uFE0Fb${vs17}c \u034Fd\u3164e\u180Bf`;
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-di', status, log);
+    const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+    assert.match(line, /last done: abc def \| branch:/);
+    assert.doesNotMatch(line, /\p{Default_Ignorable_Code_Point}/u);
+  });
   it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
     const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
     const out = (await banner(p, { FAKE_LIST: '1' })).stdout;
