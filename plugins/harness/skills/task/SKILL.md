@@ -288,7 +288,7 @@ number into the proposal's Status (`building (#<PR>)`, or `archived (#…)` per 
 the context log (`harness-config get contextSource`), file follow-ups as GitHub Issues, and produce a
 release note. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
-runs `harness-gen-context` when the context log is written with the Edit tool; a script, sed or heredoc
+runs `harness-gen-context` when the context log is written with the Edit or Write tool; a script, sed or heredoc
 edit skips it. Have the context log edited with the Edit tool, and always run `harness-gen-context`
 after any context edit, whatever the hook did.
 
