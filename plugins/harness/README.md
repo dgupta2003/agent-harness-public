@@ -19,8 +19,8 @@ one of the objects below (`commands`, `backlog`, `mergeGate`, `guardWrite`, `gua
 `benchmark`, `advisor`, `visual`, `gc`, `banner`, `banner.status`), makes the config invalid (exit 2) with the
 closest known key: `unknown key mergegate (did you mean mergeGate?)`. Those objects must be JSON objects, and every
 other value must have its type: `mergeGate.enabled` and `benchmark.required` booleans, `backlog.tracker` a number or
-string, the list keys (`stages`, `block`, `paths`, `staleWatch`, `scenarioTests`, `docsPaths`, `widths`,
-`regenerable`) arrays, the rest strings (`mergeGate.enabled: "yes"` is exit 2, not a gate that stays off). Editor or
+string, the list keys arrays whose elements have their type too (`widths` numbers, `scenarioTests` objects; `stages`, `block`,
+`paths`, `staleWatch`, `docsPaths`, `regenerable` strings, so `stages: [null, 1]` is exit 2), the rest strings (`mergeGate.enabled: "yes"` is exit 2, not a gate that stays off). Editor or
 comment keys (`$schema`, `//`, `_comment`) are unknown keys too; a vendored `scripts/harness/` older than a key
 the project uses rejects it the same way, so re-copy it after upgrading. A typo
 would otherwise switch a feature (the merge gate) off without a word. The list lives in `SCHEMA` in
@@ -58,10 +58,11 @@ would otherwise switch a feature (the merge gate) off without a word. The list l
 
 Setup check: `harness-config doctor` prints one `ok` / `warn` / `fail` line per check: the config (none: how
 to start, exit 3; invalid: the reason, exit 2), required keys, `repo` (warn when it is not `owner/name`, or empty
-while `mergeGate.enabled`: every merge would be refused), the risk-path list exists and has globs (warn on none or
-a bare `!`), the configured `guardWrite.steer` files exist, `gh`
-installed and signed in (warn only), the plugin version against `minVersion`, and whether a vendored
-`scripts/harness/` matches the plugin's `bin/` (warn on drift). Exit 1 when any line is `fail`, else 0.
+while `mergeGate.enabled`: every merge would be refused), the risk-path list exists and has globs, counted by
+`harness-is-risk-path --list` (the matcher's own parser; warn on none or a bare `!`), the configured
+`guardWrite.steer` files exist, `gh` installed and signed in (warn only; a check still running after 5 s warns), the plugin version against `minVersion`, and whether a vendored
+`scripts/harness/` matches the plugin's `bin/` (warn on drift). Control characters in printed values show as `\xNN`.
+Exit 1 when any line is `fail`, else 0.
 `harness-config` alone or `--help` prints the subcommands.
 
 ### 2. Risk-path list format

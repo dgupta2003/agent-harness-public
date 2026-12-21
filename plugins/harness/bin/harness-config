@@ -3,8 +3,9 @@
 // skill in this plugin uses. Three states:
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
 //   exit 2  harness.json unreadable/invalid, a required key missing, a key not in SCHEMA (a typo would
-//           otherwise switch a feature off silently), a non-object where SCHEMA has an object, or a
-//           *.since that is not a real YYYY-MM-DD date or "": callers fail closed.
+//           otherwise switch a feature off silently), a non-object where SCHEMA has an object, a leaf or
+//           list element not of its SCHEMA type, a *.since that is not a real YYYY-MM-DD date or "", or a
+//           minVersion that is not X.Y.Z digits or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Also: exit 1 when `doctor` found a fail, 64 on bad usage.
 // Usage: see USAGE below (`harness-config --help`).
@@ -28,29 +29,33 @@ exit: 0 ok, 1 doctor found a fail, 2 invalid config (the harness fails closed),
 keys: ${join(PLUGIN_ROOT, 'README.md')} (section 1)`;
 
 // Every documented key (README section 1): the one list strict loading checks. A leaf names the type
-// its value must have (a wrong type would switch a feature off as quietly as a typo); an object lists
-// the keys allowed inside it, and the config's value there must be a JSON object too.
-const S = 'string', B = 'boolean', A = 'array';
+// its value must have, a list its element type too (a wrong type would switch a feature off as quietly
+// as a typo); an object lists the keys allowed inside it, and the config's value there must be a JSON
+// object too.
+const S = 'string', B = 'boolean', AS = 'array of strings', AN = 'array of numbers', AO = 'array of objects';
 const SCHEMA = {
   prefix: S, name: S, trunk: S, prod: S, repo: S, riskPaths: S, markerPrefix: S,
   contextSource: S, contextDir: S,
   commands: { test: S, lint: S, typecheck: S, install: S },
   backlog: { blockerLabel: S, tracker: 'number or a string' },
-  mergeGate: { enabled: B, stages: A, naLine: S },
-  guardWrite: { block: A, steer: { risk: S, strict: S } },
-  retro: { paths: A },
-  staleWatch: A, scenarioTests: A, docsPaths: A, auditAllowlist: S, minVersion: S,
+  mergeGate: { enabled: B, stages: AS, naLine: S },
+  guardWrite: { block: AS, steer: { risk: S, strict: S } },
+  retro: { paths: AS },
+  staleWatch: AS, scenarioTests: AO, docsPaths: AS, auditAllowlist: S, minVersion: S,
   benchmark: { required: B, since: S },
   advisor: { since: S },
-  visual: { widths: A, command: S },
-  gc: { regenerable: A },
+  visual: { widths: AN, command: S },
+  gc: { regenerable: AS },
   banner: { status: { heading: S } },
 };
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const each = (ok) => (v) => Array.isArray(v) && v.every(ok);
 const TYPES = {
   [S]: (v) => typeof v === 'string',
   [B]: (v) => typeof v === 'boolean',
-  [A]: Array.isArray,
+  [AS]: each((x) => typeof x === 'string'),
+  [AN]: each((x) => typeof x === 'number'),
+  [AO]: each(isObj),
   'number or a string': (v) => typeof v === 'number' || typeof v === 'string',
 };
 
@@ -79,7 +84,7 @@ function unknownKey(c, schema = SCHEMA, path = '') {
       return `unknown key ${path}${k}${near ? ` (did you mean ${path}${near}?)` : ''}`;
     }
     if (typeof schema[k] === 'string') {
-      if (!TYPES[schema[k]](v)) return `${path}${k} must be a${schema[k] === A ? 'n' : ''} ${schema[k]} (got ${JSON.stringify(v)})`;
+      if (!TYPES[schema[k]](v)) return `${path}${k} must be a${/^a/.test(schema[k]) ? 'n' : ''} ${schema[k]} (got ${JSON.stringify(v)})`;
       continue;
     }
     if (!isObj(v)) return `${path}${k} must be an object (got ${JSON.stringify(v)})`;
@@ -245,9 +250,11 @@ const readOr = (f, fallback = null) => {
 // One line per check; exit 3 / 2 as `get` would, else 1 when any check failed.
 function doctor(root) {
   let failed = false;
+  // Config strings are printed: control characters (C0, DEL, C1) show as \xNN, never raw (#13).
   const say = (level, msg) => {
     if (level === 'fail') failed = true;
-    console.log(`${level.padEnd(4)}  ${msg}`);
+    const safe = msg.replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
+    console.log(`${level.padEnd(4)}  ${safe}`);
   };
   const r = load(root);
   if (r.state === 'off') {
@@ -271,12 +278,15 @@ function doctor(root) {
       '(or a GitHub origin remote)');
   else say('ok', 'repo: none (merge gate off)');
 
-  // Parsed as harness-is-risk-path does: `#` comments, all whitespace dropped, blank lines skipped.
-  const list = readOr(join(root, c.riskPaths));
-  if (list === null)
+  // Parsed by harness-is-risk-path itself (--list), so the count is what the matcher sees.
+  const parsed = readOr(join(root, c.riskPaths)) === null ? null
+    : spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(root, c.riskPaths)], { encoding: 'utf8' });
+  if (parsed === null)
     say('fail', `riskPaths: ${c.riskPaths} missing or unreadable: harness-is-risk-path fails closed (every file is risk)`);
+  else if (parsed.error || parsed.status !== 0)
+    say('fail', `riskPaths: could not parse ${c.riskPaths} with harness-is-risk-path --list (needs bash)`);
   else {
-    const globs = list.split('\n').map((l) => l.replace(/#.*/, '').replace(/\s/g, '')).filter(Boolean);
+    const globs = parsed.stdout.split('\n').filter(Boolean);
     const empty = globs.filter((g) => g === '!');
     if (empty.length) say('warn', `riskPaths: ${c.riskPaths} has a bare "!" line (an empty exclusion)`);
     else if (!globs.length) say('warn', `riskPaths: ${c.riskPaths} has no globs: no file is a risk path`);
@@ -288,8 +298,9 @@ function doctor(root) {
     if (f) say(existsSync(join(root, f)) ? 'ok' : 'fail', `guardWrite.steer.${kind}: ${f}${existsSync(join(root, f)) ? '' : ' missing'}`);
   }
 
-  const gh = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8' });
-  if (gh.error) say('warn', 'gh: not installed: PRs, stage markers and the merge gate need the GitHub CLI');
+  const gh = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 5000 });
+  if (gh.error?.code === 'ETIMEDOUT') say('warn', 'gh: auth check timed out after 5s: check `gh auth status` by hand');
+  else if (gh.error) say('warn', 'gh: not installed: PRs, stage markers and the merge gate need the GitHub CLI');
   else if (gh.status) say('warn', 'gh: not signed in to github.com: run `gh auth login`');
   else say('ok', 'gh: signed in to github.com');
 
@@ -371,6 +382,7 @@ function selfCheck() {
   assert(unknownKey({ zzzzzzzz: 1 }) === 'unknown key zzzzzzzz' && unknownKey({ __proto__: 1, constructor: 1 }), 'no far guess; no prototype keys');
   assert(unknownKey({ mergeGate: true }).startsWith('mergeGate must be an object') && !unknownKey({ prefix: 'x', commands: { test: 'a' } }), 'object parents');
   assert(unknownKey({ mergeGate: { enabled: 'yes' } }) === 'mergeGate.enabled must be a boolean (got "yes")' && unknownKey({ staleWatch: 'x' }).includes('an array'), 'leaf types');
+  assert(unknownKey({ mergeGate: { stages: [null] } }) === 'mergeGate.stages must be an array of strings (got [null])' && !unknownKey({ visual: { widths: [1] }, scenarioTests: [{}] }), 'list element types');
   assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
   assert(badConfig({ minVersion: 'v1.0.0' }).startsWith('minVersion must') && !badConfig({ minVersion: '' }) && !badConfig({ minVersion: '1.2.3' }), 'minVersion is X.Y.Z or ""');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Usage: harness-is-risk-path <path>...   (absolute or repo-relative)
+#        harness-is-risk-path --list <file>   print the list's entries, one per line (`!` exclusions kept);
+#                                             exit 0, or 2 if <file> is missing/unreadable. The one parser
+#                                             (harness-config doctor counts with it).
 #        harness-is-risk-path --self-check
 # Prints each path that matches the project's risk-path list (config `riskPaths`); exit 0 if any
 # matched, 1 if none, 2 if the list is missing/unreadable or the harness config is off/invalid
@@ -8,17 +11,22 @@ set -uo pipefail
 # Include globs match case-insensitively (macOS treats SRC/Pay/x as src/pay/x, so a case variant still
 # counts as risk); `!` exclusions stay exact-case, so a case variant of an excluded file is NOT exempt.
 # Both directions err toward "risk" (fail closed).
-here="$(cd "$(dirname "$0")" && pwd)"
+
+parse() { # $1 = list file; prints each entry: `#` comments and all whitespace dropped, blank lines skipped
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do # a last line without \n counts too (#14)
+    line="${line%%#*}"; line="${line//[[:space:]]/}"
+    [ -z "$line" ] || printf '%s\n' "$line"
+  done < "$1"
+}
 
 match() { # $1 = list file, rest = paths; uses $root
   local list="$1" line p rel skip g hit=1
   shift
   incl=(); excl=()
-  while IFS= read -r line || [ -n "$line" ]; do # a last line without \n counts too (#14)
-    line="${line%%#*}"; line="${line//[[:space:]]/}"
-    [ -z "$line" ] && continue
+  while IFS= read -r line; do
     if [ "${line:0:1}" = "!" ]; then excl+=("${line:1}"); else incl+=("$line"); fi
-  done < "$list"
+  done < <(parse "$list")
 
   for p in "$@"; do
     rel="${p#"$root"/}"
@@ -34,6 +42,14 @@ match() { # $1 = list file, rest = paths; uses $root
   return $hit
 }
 
+# Only as $1, and never exit 1: a hook passing a file named --list still fails closed.
+if [ "${1:-}" = "--list" ]; then
+  [ $# -eq 2 ] && [ -f "$2" ] && [ -r "$2" ] || exit 2
+  parse "$2" || exit 2
+  exit 0
+fi
+here="$(cd "$(dirname "$0")" && pwd)"
+
 if [ "${1:-}" = "--self-check" ]; then
   root=/r
   t=$(mktemp) || exit 1
@@ -45,6 +61,7 @@ if [ "${1:-}" = "--self-check" ]; then
   match "$t" README.md >/dev/null && fail "no match exits 1"
   printf "a/*\nsrc/x" > "$t"
   match "$t" src/x >/dev/null || fail "last line without a newline counts"
+  [ "$(bash "$0" --list "$t")" = "$(printf 'a/*\nsrc/x')" ] || fail "--list prints the entries"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0
