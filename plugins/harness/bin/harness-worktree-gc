@@ -27,6 +27,8 @@
 //
 //   harness-worktree-gc                  # dry run: what would go, and free disk
 //   harness-worktree-gc --apply          # remove them (git worktree remove --force + prune)
+//   harness-worktree-gc --apply --quiet  # SessionStart: one "harness gc: removed N worktree(s), M branch(es)"
+//                                        # line if anything was removed, pruned or deleted; else silent
 //   harness-worktree-gc --apply --after-merge   # + merged fast path and branch prune
 //   harness-worktree-gc --check-free=6   # exit 2 if free disk < 6 GB (pre-fan-out gate)
 //   harness-worktree-gc --self-check
@@ -37,7 +39,7 @@ import { load } from './harness-config';
 
 const MIN_AGE_HOURS = 6;
 // --after-merge only (SessionStart's plain --apply is unchanged): stop examining worktrees after this so
-// the final prune and free-disk line still print, and cap each network call.
+// the final prune and summary still run, and cap each network call.
 const BUDGET_MS = 45_000;
 const CALL_TIMEOUT = { timeout: 20_000 };
 // A symlinked node_modules lists without the trailing slash; *-debug.log is emulator/npm output (#604).

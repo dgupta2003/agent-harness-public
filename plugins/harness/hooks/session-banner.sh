@@ -2,7 +2,8 @@
 # SessionStart hook.
 #
 # Surface where we are, what branch we're on, whether the generated context fragments
-# have gone stale, and what's open in the backlog — the things every cold session
+# have gone stale, whether the merge gate is on with no repo (it would refuse every merge), and what's open
+# in the backlog — the things every cold session
 # otherwise spends tool calls rediscovering.
 #
 # The backlog lives in GitHub Issues, not in the context log.
