@@ -79,6 +79,12 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /a gate change always asks first/);
 });
 
+test('fanout: out-of-Scope findings route per finding-tags.md (#25)', () => {
+  const s2 = between(read('skills/fanout/SKILL.md'), '## 2. Lanes', '## 3.');
+  assert.match(s2, /a finding outside Scope is never a fix here: route it per finding-tags\.md \(polish: a `nit:` line; otherwise an Issue\)/);
+  assert.doesNotMatch(s2, /a finding outside Scope is an Issue/);
+});
+
 // #11: instructions whose silent removal broke the pipeline before.
 test('task skill: Stage 6 pushes held docs-only commits in one push (#11)', () => {
   const s6 = read('skills/task/SKILL.md').slice(read('skills/task/SKILL.md').indexOf('## Stage 6'));

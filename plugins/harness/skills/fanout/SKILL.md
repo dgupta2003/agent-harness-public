@@ -34,8 +34,9 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
   else an install; never a symlink to another tree's dependency folder). Its last output line is the path.
 - Brief every lane with "wrap test runs in `harness-test-lock`" (below) and "work only in your worktree".
 - Every lane brief carries its **Scope** and **Must not change** lines (`/harness:task` Stage 0), plus:
-  "a finding outside Scope is an Issue, never a fix here; a fix or question that changes a gate, stage or
-  process: ask the orchestrator, don't improvise. Existing rules win where they disagree (Security floor,
+  "a finding outside Scope is never a fix here: route it per finding-tags.md (polish: a `nit:` line;
+  otherwise an Issue); a fix or question that changes a gate, stage or process: ask the orchestrator,
+  don't improvise. Existing rules win where they disagree (Security floor,
   HIGH loop-back, sibling search, `gap:`: see `/harness:task` and finding-tags.md), except that a gate
   change always asks first."
 
