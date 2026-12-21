@@ -292,12 +292,67 @@ describe('smoke runs', () => {
       [{ riskPaths: null }, 'riskPaths must be a string'],
       [{ commands: { test: ['npm', 'test'] } }, 'commands.test must be a string'],
       [{ backlog: { tracker: true } }, 'backlog.tracker must be a number or a string'],
+      [{ mergeGate: { stages: [null, 1] } }, 'mergeGate.stages must be an array of strings (got [null,1])'],
+      [{ visual: { widths: ['375'] } }, 'visual.widths must be an array of numbers'],
+      [{ scenarioTests: ['e2e'] }, 'scenarioTests must be an array of objects'],
     ]) {
       const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...extra } }));
       assert.equal(r.status, 2, JSON.stringify(extra));
       assert.ok(r.stderr.includes(msg), `${JSON.stringify(extra)}: ${r.stderr}`);
     }
     assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 1 } })).status, 2, 'required key not a string');
+  });
+
+  test('is-risk-path: a last list line without a trailing newline still counts (#14)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/a/*\nsrc/pay/*');
+    const r = run('harness-is-risk-path', ['src/pay/x.ts'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/x.ts\n');
+  });
+
+  test('is-risk-path: HARNESS_RISK_LIST_FILE with no args is the one risk-list parser doctor also uses (#13)', () => {
+    const dir = project();
+    put(dir, 'list', '# c\n src/a/* # x\n\n!src/a/ok.ts\nsrc/pay/*');
+    const list = (file) => run('harness-is-risk-path', [], dir, { HARNESS_RISK_LIST_FILE: join(dir, file) });
+    const r = list('list');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/a/*\n!src/a/ok.ts\nsrc/pay/*\n');
+    put(dir, 'empty', '# none\n');
+    assert.equal(list('empty').stdout, '');
+    assert.equal(list('gone').status, 2, 'missing list');
+  });
+
+  test('is-risk-path: a changed file named --list is matched as a path, not a mode (#13)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', '*\n');
+    put(dir, 'notes', 'secret-entry\n');
+    let r = run('harness-is-risk-path', ['--list'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--list\n');
+    r = run('harness-is-risk-path', ['--list', 'notes'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--list\nnotes\n', 'both matched as paths, list contents not printed');
+    r = run('harness-is-risk-path', ['--list'], dir, { HARNESS_RISK_LIST_FILE: join(dir, 'notes') });
+    assert.equal(r.stdout, '--list\n', 'any argument means match mode, whatever the env var');
+  });
+
+  test('is-risk-path: a missing list path from config prints escaped, still exit 2 (#13)', () => {
+    const dir = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u001b[2J\u202e\u2028.txt' } });
+    const r = run('harness-is-risk-path', ['x'], dir);
+    assert.equal(r.status, 2, r.stderr);
+    assert.doesNotMatch(r.stderr, /[\u001b\u202e\u2028]/);
+    assert.match(r.stderr, /^harness-is-risk-path: .*missing$/m);
+  });
+
+  test('harness-config: a minVersion that is not X.Y.Z digits fails closed with 2 (#15)', () => {
+    for (const v of ['v99.0.0', 'latest', '1.2', '1.2.3-beta']) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', minVersion: v } }));
+      assert.equal(r.status, 2, v);
+      assert.ok(r.stderr.includes(`minVersion must be X.Y.Z digits or "" (got "${v}")`), r.stderr);
+    }
+    for (const v of ['0.5.8', '10.0.12', ''])
+      assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', minVersion: v } })).status, 0, v);
   });
 
   test('harness-config: every documented key, the example and this repo config all pass', () => {
@@ -332,12 +387,13 @@ describe('smoke runs', () => {
 
   describe('harness-config doctor', () => {
     const version = JSON.parse(readFileSync(join(BIN, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
-    // A PATH with node and git, plus a fake gh exiting `ghExit` (null: no gh at all).
+    // A PATH with node, git and bash, plus a fake gh exiting `ghExit` (a string: its script body; null: no gh at all).
     const pathWith = (ghExit) => {
       const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
       symlinkSync(process.execPath, join(d, 'node'));
-      symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(d, 'git'));
-      if (ghExit !== null) writeFileSync(join(d, 'gh'), `#!/bin/sh\nexit ${ghExit}\n`, { mode: 0o755 });
+      for (const t of ['git', 'bash']) symlinkSync(execFileSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).trim(), join(d, t));
+      if (ghExit !== null)
+        writeFileSync(join(d, 'gh'), `#!/bin/sh\n${typeof ghExit === 'string' ? ghExit : `exit ${ghExit}`}\n`, { mode: 0o755 });
       return d;
     };
     const doctor = (dir, ghExit = 0) => run('harness-config', ['doctor'], dir, { PATH: pathWith(ghExit) });
@@ -387,6 +443,44 @@ describe('smoke runs', () => {
       assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* bare "!"/m);
       const odd = project({ config: { prefix: 'p', trunk: 't', repo: 'just-a-name' } });
       assert.match(doctor(odd).stdout, /^warn {2}repo: "just-a-name" is not owner\/name/m);
+    });
+
+    test('control characters in config strings print escaped (#13)', () => {
+      const dir = project({ config: { prefix: 'p\u001b[2J\r\u0000\u009b', trunk: 't\u0007' } });
+      put(dir, '.claude/risk-paths', 'src/*');
+      const r = doctor(dir);
+      assert.doesNotMatch(r.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+      assert.match(r.stdout, /^ok {4}required keys: prefix p\\x1b\[2J\\x0d\\x00\\x9b, trunk t\\x07$/m);
+      assert.match(r.stdout, /^ok {4}riskPaths: 1 globs/m, "a last line without a newline counts in doctor too");
+    });
+
+    test('control characters in a config error print escaped on get stderr (#13)', () => {
+      const dir = project({ config: { prefix: 'p', trunk: 't', 'k\u001b[2J\u009b': 1 } });
+      const r = run('harness-config', ['get', 'trunk'], dir);
+      assert.equal(r.status, 2, r.stderr);
+      assert.doesNotMatch(r.stderr, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+      assert.match(r.stderr, /\\x1b\[2J\\x9b/);
+    });
+
+    test('bidi and line-separator characters in config strings print as \\uXXXX (#13)', () => {
+      const dir = project({ config: { prefix: 'p\u202ex\u2028y', trunk: 't', 'k\u2066\u2029': 1 } });
+      put(dir, '.claude/risk-paths', 'src/*');
+      const bidi = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
+      let r = doctor(dir);
+      assert.doesNotMatch(r.stdout, bidi);
+      assert.match(r.stdout, /k\\u2066\\u2029/, 'unknown key name escaped in the load error doctor prints');
+      writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p\u202ex\u2028y', trunk: 't' }));
+      r = doctor(dir);
+      assert.doesNotMatch(r.stdout, bidi);
+      assert.match(r.stdout, /prefix p\\u202ex\\u2028y/);
+    });
+
+    test('gh that hangs: a timeout warning, not a hang (#13)', () => {
+      const dir = project();
+      put(dir, '.claude/risk-paths', 'src/*\n');
+      const r = doctor(dir, 'exec /bin/sleep 10');
+      assert.equal(r.status, 0, r.stdout);
+      assert.match(r.stdout, /^warn {2}gh: auth check timed out after 5s/m);
     });
 
     test('no gh: a warning, not a failure', () => {
