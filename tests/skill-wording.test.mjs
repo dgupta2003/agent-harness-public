@@ -85,6 +85,11 @@ test('task skill: Stage 6 pushes held docs-only commits in one push (#11)', () =
   assert.match(s6, /push the held docs-only commits \(Final head\) in one push/);
 });
 
+test('task skill: Final head batches docs-only pushes into one last push (#11)', () => {
+  const adv = between(read('skills/task/SKILL.md'), '### Advancing between stages', '### Finding triage');
+  assert.match(adv, /push once, as the last push/);
+});
+
 test('task skill: Stage 2 security baseline is trunk-scoped (#11)', () => {
   const s2 = between(read('skills/task/SKILL.md'), '## Stage 2', '## Stage 3');
   assert.ok(s2.includes('git diff origin/<trunk>...<branch>'));
