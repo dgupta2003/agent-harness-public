@@ -292,6 +292,9 @@ describe('smoke runs', () => {
       [{ riskPaths: null }, 'riskPaths must be a string'],
       [{ commands: { test: ['npm', 'test'] } }, 'commands.test must be a string'],
       [{ backlog: { tracker: true } }, 'backlog.tracker must be a number or a string'],
+      [{ mergeGate: { stages: [null, 1] } }, 'mergeGate.stages must be an array of strings (got [null,1])'],
+      [{ visual: { widths: ['375'] } }, 'visual.widths must be an array of numbers'],
+      [{ scenarioTests: ['e2e'] }, 'scenarioTests must be an array of objects'],
     ]) {
       const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...extra } }));
       assert.equal(r.status, 2, JSON.stringify(extra));
@@ -306,6 +309,17 @@ describe('smoke runs', () => {
     const r = run('harness-is-risk-path', ['src/pay/x.ts'], dir);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'src/pay/x.ts\n');
+  });
+
+  test('is-risk-path --list: the one risk-list parser doctor also uses (#13)', () => {
+    const dir = project();
+    put(dir, 'list', '# c\n src/a/* # x\n\n!src/a/ok.ts\nsrc/pay/*');
+    const r = spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'list')], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/a/*\n!src/a/ok.ts\nsrc/pay/*\n');
+    put(dir, 'empty', '# none\n');
+    assert.equal(spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'empty')], { encoding: 'utf8' }).stdout, '');
+    assert.equal(spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(dir, 'gone')]).status, 2, 'missing list');
   });
 
   test('harness-config: a minVersion that is not X.Y.Z digits fails closed with 2 (#15)', () => {
@@ -350,12 +364,13 @@ describe('smoke runs', () => {
 
   describe('harness-config doctor', () => {
     const version = JSON.parse(readFileSync(join(BIN, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
-    // A PATH with node and git, plus a fake gh exiting `ghExit` (null: no gh at all).
+    // A PATH with node, git and bash, plus a fake gh exiting `ghExit` (a string: its script body; null: no gh at all).
     const pathWith = (ghExit) => {
       const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
       symlinkSync(process.execPath, join(d, 'node'));
-      symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(d, 'git'));
-      if (ghExit !== null) writeFileSync(join(d, 'gh'), `#!/bin/sh\nexit ${ghExit}\n`, { mode: 0o755 });
+      for (const t of ['git', 'bash']) symlinkSync(execFileSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).trim(), join(d, t));
+      if (ghExit !== null)
+        writeFileSync(join(d, 'gh'), `#!/bin/sh\n${typeof ghExit === 'string' ? ghExit : `exit ${ghExit}`}\n`, { mode: 0o755 });
       return d;
     };
     const doctor = (dir, ghExit = 0) => run('harness-config', ['doctor'], dir, { PATH: pathWith(ghExit) });
@@ -405,6 +420,23 @@ describe('smoke runs', () => {
       assert.match(doctor(dir).stdout, /^warn {2}riskPaths: .* bare "!"/m);
       const odd = project({ config: { prefix: 'p', trunk: 't', repo: 'just-a-name' } });
       assert.match(doctor(odd).stdout, /^warn {2}repo: "just-a-name" is not owner\/name/m);
+    });
+
+    test('control characters in config strings print escaped (#13)', () => {
+      const dir = project({ config: { prefix: 'p\u001b[2J\r\u0000\u009b', trunk: 't\u0007' } });
+      put(dir, '.claude/risk-paths', 'src/*');
+      const r = doctor(dir);
+      assert.doesNotMatch(r.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+      assert.match(r.stdout, /^ok {4}required keys: prefix p\\x1b\[2J\\x0d\\x00\\x9b, trunk t\\x07$/m);
+      assert.match(r.stdout, /^ok {4}riskPaths: 1 globs/m, "a last line without a newline counts in doctor too");
+    });
+
+    test('gh that hangs: a timeout warning, not a hang (#13)', () => {
+      const dir = project();
+      put(dir, '.claude/risk-paths', 'src/*\n');
+      const r = doctor(dir, 'exec /bin/sleep 10');
+      assert.equal(r.status, 0, r.stdout);
+      assert.match(r.stdout, /^warn {2}gh: auth check timed out after 5s/m);
     });
 
     test('no gh: a warning, not a failure', () => {
