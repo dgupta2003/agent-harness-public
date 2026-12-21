@@ -21,15 +21,17 @@ parse() { # $1 = list file; prints each entry: `#` comments and all whitespace d
 }
 
 match() { # $1 = list file, rest = paths; uses $root
-  local list="$1" line p rel skip g hit=1
+  local list="$1" line p rel skip g hit=1 entries
   shift
   incl=(); excl=()
-  # A here-doc, not process substitution: that is a syntax error in bash POSIX mode (#32).
+  # A here-doc, not process substitution: that is a syntax error in bash POSIX mode (#32). An unread
+  # list, or a here-doc temp file bash cannot create, is 2, never an empty list's "no match".
+  entries=$(parse "$list") || return 2
   while IFS= read -r line; do
     [ -n "$line" ] || continue # an empty list gives one empty line here
     if [ "${line:0:1}" = "!" ]; then excl+=("${line:1}"); else incl+=("$line"); fi
-  done <<EOF
-$(parse "$list")
+  done <<EOF || return 2
+$entries
 EOF
 
   for p in "$@"; do
@@ -68,7 +70,7 @@ if [ "${1:-}" = "--self-check" ]; then
   [ "$(HARNESS_RISK_LIST_FILE="$t" bash "$0")" = "$(printf 'a/*\nsrc/x')" ] || fail "HARNESS_RISK_LIST_FILE prints the entries"
   printf '# none\n' > "$t"
   match "$t" x >/dev/null && fail "an empty list matches nothing"
-  match "$t.gone" x >/dev/null; [ $? = 2 ] || fail "a list that cannot be read mid-match is 2, not no-match"
+  match "$t.gone" x >/dev/null 2>&1; [ $? = 2 ] || fail "a list that cannot be read mid-match is 2, not no-match"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0

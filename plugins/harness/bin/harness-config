@@ -4,7 +4,8 @@
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
 //   exit 2  harness.json unreadable/invalid, a required key missing, a key not in SCHEMA (a typo would
 //           otherwise switch a feature off silently), a non-object where SCHEMA has an object, a leaf or
-//           list element not of its SCHEMA type, a *.since that is not a real YYYY-MM-DD date or "", or a
+//           list element not of its SCHEMA type, a scenarioTests element without string root and pattern (or
+//           whose pattern does not compile), a *.since that is not a real YYYY-MM-DD date or "", or a
 //           minVersion that is not X.Y.Z digits or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Also: exit 1 when `doctor` found a fail, 64 on bad usage.
@@ -209,7 +210,8 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
 
 // Config strings get printed: control characters (C0, DEL, C1) show as \xNN; bidi marks, line/paragraph
 // separators and invisible characters (U+061C, U+180E, U+200B-F, U+2060-4, U+FEFF) as \uXXXX, never raw
-// (#13, #31). A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC.
+// (#13, #31). A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC; text that
+// already has escapes (a JSON-quoted value, an echoed regex) shows them doubled too.
 const escapeControl = (s) =>
   s.replace(/[\\\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g, (ch) => {
     const n = ch.charCodeAt(0);
@@ -238,7 +240,7 @@ function loadRaw(root) {
   const stray = Object.keys(c).filter((k) => !Object.hasOwn(SCHEMA, k));
   const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]).map((k) => {
     const near = closest(k, stray);
-    return near ? `${k} (did you mean ${k}, not ${JSON.stringify(near)}?)` : k;
+    return near ? `${k} (found ${JSON.stringify(near)}: did you mean ${k}?)` : k;
   });
   if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
   const bad = badConfig(c) || unknownKey(c);
@@ -353,8 +355,8 @@ function doctor(root) {
 
   const vend = join(root, 'scripts', 'harness');
   if (!existsSync(vend)) say('ok', 'scripts/harness/: not vendored (only the optional pre-push gate needs it)');
-  // existsSync passed, but realpath can still fail (a parent without search permission, a race): then
-  // compare it as a copy, which warns on any drift.
+  // existsSync passed, but realpath can still fail if the folder goes away in between: then compare it as
+  // a copy, which warns on any drift.
   else if ((() => { try { return realpathSync(vend) === realpathSync(BIN); } catch { return false; } })())
     if (lstatSync(vend).isSymbolicLink()) say('ok', 'scripts/harness/: a symlink to this plugin\'s bin/');
     else say('warn', 'scripts/harness/: this is the vendored copy; run the plugin\'s harness-config doctor to compare');
