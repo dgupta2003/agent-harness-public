@@ -28,7 +28,7 @@ test('finding tags: out-of-scope change is breaks, gates are out of scope', () =
   assert.match(s, /outside the stated Scope, or a different result for any Must not change item, is `breaks:`/);
   assert.match(s, /gate, stage or process/);
   assert.match(s, /approved `gap:`[^.]*widens Scope[^.]*update the Scope line/);
-  assert.match(s, /unless the task is about that gate: stop and ask the Owner/);
+  assert.match(s, /unless the task is about that gate: stop and ask the Owner, even when it is a fix for a finding on the Scope/);
 });
 
 test('finding tags: the security floor still wins inside Scope rules', () => {
@@ -66,5 +66,5 @@ test('fanout: lane briefs carry Scope and Must not change', () => {
   assert.match(s2, /Scope/);
   assert.match(s2, /Must not change/);
   assert.match(s2, /ask the orchestrator/);
-  assert.match(s2, /Existing rules win where they disagree/);
+  assert.match(s2, /Existing rules win where they disagree \(Security floor, HIGH loop-back, sibling search, `gap:`/);
 });
