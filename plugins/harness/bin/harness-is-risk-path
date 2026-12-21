@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: harness-is-risk-path <path>...   (absolute or repo-relative)
-#        harness-is-risk-path --list <file>   print the list's entries, one per line (`!` exclusions kept);
-#                                             exit 0, or 2 if <file> is missing/unreadable. The one parser
-#                                             (harness-config doctor counts with it).
+#        HARNESS_RISK_LIST_FILE=<file> harness-is-risk-path   (no arguments) print the list's entries, one
+#                  per line (`!` exclusions kept); exit 0, or 2 if <file> is missing/unreadable. The one
+#                  parser (harness-config doctor counts with it). With any argument the env var is ignored.
 #        harness-is-risk-path --self-check
 # Prints each path that matches the project's risk-path list (config `riskPaths`); exit 0 if any
 # matched, 1 if none, 2 if the list is missing/unreadable or the harness config is off/invalid
@@ -42,10 +42,10 @@ match() { # $1 = list file, rest = paths; uses $root
   return $hit
 }
 
-# Only as $1, and never exit 1: a hook passing a file named --list still fails closed.
-if [ "${1:-}" = "--list" ]; then
-  [ $# -eq 2 ] && [ -f "$2" ] && [ -r "$2" ] || exit 2
-  parse "$2" || exit 2
+# List mode only from the env with zero arguments, so no changed file's name can select it; never exit 1.
+if [ $# -eq 0 ] && [ -n "${HARNESS_RISK_LIST_FILE:-}" ]; then
+  [ -f "$HARNESS_RISK_LIST_FILE" ] && [ -r "$HARNESS_RISK_LIST_FILE" ] || exit 2
+  parse "$HARNESS_RISK_LIST_FILE" || exit 2
   exit 0
 fi
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -61,7 +61,7 @@ if [ "${1:-}" = "--self-check" ]; then
   match "$t" README.md >/dev/null && fail "no match exits 1"
   printf "a/*\nsrc/x" > "$t"
   match "$t" src/x >/dev/null || fail "last line without a newline counts"
-  [ "$(bash "$0" --list "$t")" = "$(printf 'a/*\nsrc/x')" ] || fail "--list prints the entries"
+  [ "$(HARNESS_RISK_LIST_FILE="$t" bash "$0")" = "$(printf 'a/*\nsrc/x')" ] || fail "HARNESS_RISK_LIST_FILE prints the entries"
   rm -f "$t"
   echo "harness-is-risk-path self-check ok"
   exit 0

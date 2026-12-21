@@ -59,7 +59,7 @@ would otherwise switch a feature (the merge gate) off without a word. The list l
 Setup check: `harness-config doctor` prints one `ok` / `warn` / `fail` line per check: the config (none: how
 to start, exit 3; invalid: the reason, exit 2), required keys, `repo` (warn when it is not `owner/name`, or empty
 while `mergeGate.enabled`: every merge would be refused), the risk-path list exists and has globs, counted by
-`harness-is-risk-path --list` (the matcher's own parser; warn on none or a bare `!`), the configured
+`harness-is-risk-path` run with no arguments and `HARNESS_RISK_LIST_FILE` set (the matcher's own parser; warn on none or a bare `!`), the configured
 `guardWrite.steer` files exist, `gh` installed and signed in (warn only; a check still running after 5 s warns), the plugin version against `minVersion`, and whether a vendored
 `scripts/harness/` matches the plugin's `bin/` (warn on drift). Control characters in printed values, and in the config error text every subcommand prints, show as `\xNN`.
 Exit 1 when any line is `fail`, else 0.

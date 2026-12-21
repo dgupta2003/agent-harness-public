@@ -285,13 +285,14 @@ function doctor(root) {
       '(or a GitHub origin remote)');
   else say('ok', 'repo: none (merge gate off)');
 
-  // Parsed by harness-is-risk-path itself (--list), so the count is what the matcher sees.
+  // Parsed by harness-is-risk-path itself (no args + HARNESS_RISK_LIST_FILE), so the count is what the matcher sees.
   const parsed = readOr(join(root, c.riskPaths)) === null ? null
-    : spawnSync('bash', [join(BIN, 'harness-is-risk-path'), '--list', join(root, c.riskPaths)], { encoding: 'utf8' });
+    : spawnSync('bash', [join(BIN, 'harness-is-risk-path')],
+      { encoding: 'utf8', env: { ...process.env, HARNESS_RISK_LIST_FILE: join(root, c.riskPaths) } });
   if (parsed === null)
     say('fail', `riskPaths: ${c.riskPaths} missing or unreadable: harness-is-risk-path fails closed (every file is risk)`);
   else if (parsed.error || parsed.status !== 0)
-    say('fail', `riskPaths: could not parse ${c.riskPaths} with harness-is-risk-path --list (needs bash)`);
+    say('fail', `riskPaths: could not parse ${c.riskPaths} with harness-is-risk-path (needs bash)`);
   else {
     const globs = parsed.stdout.split('\n').filter(Boolean);
     const empty = globs.filter((g) => g === '!');
