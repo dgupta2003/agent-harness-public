@@ -150,7 +150,7 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
 2. **The same failure twice** (a test, type-check, review finding or QA item fails again after one fix
    attempt): send the error, the diff, and what was tried. Ask: "Are we going the wrong way? Where's
    the real root cause?"
-3. **Before the Stage 6 readiness summary:** send the spec plus amendments, the stage-marker evidence
+3. **Before the Stage 6 final push and readiness summary:** send the spec plus amendments, the stage-marker evidence
    and the not-verified list. Ask: "Did we miss anything? Is any claimed evidence not actually evidence?"
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
@@ -300,12 +300,14 @@ of manual ops steps. Post the summary on the PR under `<!-- <mp>:ops -->`.
 Only after Stages 1–4 are signed off: delegate to the **harness:docs** subagent to write this PR's
 number into the proposal's Status (`building (#<PR>)`, or `archived (#…)` per its rules), update
 the context log (`harness-config get contextSource`), file follow-ups as GitHub Issues, and produce a
-release note. The context log is the single source of truth; the fragments in
+release note. Pass it the lane worktree path (the one `harness-lane` printed): it edits the context
+log there. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
 runs `harness-gen-context` when the context log is written with the Edit or Write tool; a script,
 sed or heredoc edit skips it. Have the context log edited with the Edit (or Write) tool, and always
-run `harness-gen-context` in the lane worktree after any context edit, whatever the hook did. Hold these commits for the
-single final push (see Final head).
+run `harness-gen-context` in the lane worktree after any context edit, whatever the hook did (the
+hook regenerates the session's project, not the lane). Hold these commits for the single final
+push (see Stage 6).
 
 **Living spec.** In the same PR, harness:docs updates the living spec as `.claude/rules/docs.md`
 describes. When a change folder exists, the proposal's **Invariant deltas** are what it applies
@@ -330,17 +332,18 @@ Two gates before Stage 6:
    (`gh issue close`, Stage 6). A failed closure re-run still means `Refs #NN`.
 
 ## Stage 6 — PM final approval
-**Final push first.** Push the held docs-only commits (Final head) now, wait for `gh pr checks <PR>`
-to pass on the new head, and name that head in the readiness summary; merge-gate carries the
-advisor marker across it. Nothing goes to the user for merge while a commit is still unpushed.
-
 **Closure re-run.** Before claiming `Closes #NN`, re-read the issue's acceptance criteria
 (`gh issue view NN --json title,body,comments`, body and comments: scope added in a comment counts). Run each one as a command or check against the branch's actual state, and paste
 the result per criterion: pass, fail, or not verifiable here (with the reason). A criterion that
 fails or can't be verified means `Refs #NN` instead of `Closes #NN`. The unmet item goes in the PR
 body and stays open on the issue. Don't close on prose.
 
-Present a readiness summary: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
+**Final push.** After the closure re-run, and after checkpoint 3 has posted its advisor marker on
+the pushed head (its docs-only fixes committed and held), push the held docs-only commits (Final
+head) in one push. Wait for `gh pr checks <PR>` to pass on the new head; merge-gate carries the
+advisor marker across it. Nothing goes to the user for merge while a commit is still unpushed.
+
+Present a readiness summary, naming that final head: implementation ✅, security ✅ (or n/a off risk paths), QA ✅, ops ✅,
 docs ✅, the advisor marker (`<!-- <mp>:advisor <sha> -->` on the head, or its skipped form off risk
 paths), the proposal's Status naming this PR (until it does, no scenario of this PR has been
 checked), plus any outstanding manual ops steps and the issue numbers this branch resolves

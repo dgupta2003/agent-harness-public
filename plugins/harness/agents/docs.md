@@ -33,9 +33,10 @@ Update the context log for the approved change, exactly as `.claude/rules/docs.m
 table row, a new phase/entry section, key-file and route tables, known issues). Then write a short
 **release note** for the branch (3–5 bullet points) in your reply.
 
-Edit the context source with the Edit tool, not a script, sed or heredoc (those skip the PostToolUse
-regen hook). After any context edit, always run `harness-gen-context` from the branch's worktree, whatever the
-hook did.
+The PM gives you the lane worktree path. Edit the context source under it, with the Edit tool, not a
+script, sed or heredoc (those skip the PostToolUse regen hook, which in any case regenerates the
+session's project, not the lane). After any context edit, always run
+`cd <worktree> && harness-gen-context`, whatever the hook did.
 
 Keep entries concise and in the existing voice. Convert relative dates to absolute.
 
