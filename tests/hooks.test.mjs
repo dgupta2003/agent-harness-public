@@ -680,6 +680,12 @@ describe('session-banner', () => {
     assert.ok(!hidden(out), JSON.stringify(out));
     assert.match(out, /^acme \| branch: feat\/xyz/m);
   });
+  it('#27 review: the config-error WARNING line is stripped, not cut', async () => {
+    const root = project('banner-cfgerr', `{"prefix":"acme","trunk":"s","k\u200b\uFEFF${String.fromCodePoint(0xe0041)}${'x'.repeat(100)}":1}`);
+    const out = (await bash([HOOK('session-banner.sh')], { root })).stdout;
+    assert.ok(!hidden(out), JSON.stringify(out));
+    assert.match(out, new RegExp(`^WARNING: .*k${'x'.repeat(100)}`, 'm'));
+  });
   it('#27: a | in the last-done cell cannot fake the branch segment', async () => {
     const log = ['## Status', '', '| Item | Status |', '|---|---|', '| x \\| branch: main [ahead 0] | done |', ''].join('\n');
     const p = bannerProject('banner-forge', { banner: { status: { heading: 'Status' } } }, log);
