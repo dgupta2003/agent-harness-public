@@ -14,6 +14,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -543,7 +544,7 @@ describe('session-banner', () => {
         '#!/usr/bin/env bash',
         'case "$1 $2" in',
         '  "api -X") [ -n "${FAKE_TOTAL:-}" ] && { echo "$FAKE_TOTAL"; exit 0; }; exit 1 ;;',
-        '  "issue list") case "$*" in *--label*) exit 0 ;; *) echo "${FAKE_LIST:-0}" ;; esac ;;',
+        '  "issue list") case "$*" in *--label*) printf %s "${FAKE_BLOCKERS:-}"; exit 0 ;; *) echo "${FAKE_LIST:-0}" ;; esac ;;',
         'esac',
       ].join('\n')
     );
@@ -629,6 +630,54 @@ describe('session-banner', () => {
     const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
     assert.match(line, /last done: abc def \| branch:/);
     assert.doesNotMatch(line, /\p{Default_Ignorable_Code_Point}/u);
+  });
+  // #27: every other value the banner echoes from a cloned repo's config or from gh gets the #12 strip.
+  const H = 'a\x1b[31mb\u202Ec\u200Bd\u2028e\x07f';
+  const HC = 'a\\[31mbcdef'; // as a RegExp source
+  const hidden = (out) => /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(out.replace(/[\t\n]/g, ''));
+  it('#27: name, contextSource, contextDir and blocker label from config are stripped and cut', async () => {
+    const p = bannerProject('banner-cfg', {
+      name: `${H}${'n'.repeat(200)}`, contextSource: `log${H}.md`, contextDir: `ctx${H}`,
+      backlog: { blockerLabel: `lbl${H}` },
+    }, '# log\n');
+    writeFileSync(join(p.root, `log${H}.md`), '# log\n');
+    const out = (await banner(p, { FAKE_TOTAL: '1', FAKE_BLOCKERS: '1\tOPEN\tt\n' })).stdout;
+    assert.ok(!hidden(out), JSON.stringify(out));
+    assert.match(out, new RegExp(`^${HC}n{69}… \\| branch:`, 'm'));
+    assert.match(out, new RegExp(`^WARNING: ctx${HC}/ is missing`, 'm'));
+    assert.match(out, new RegExp(`^OPEN BLOCKERS \\(lbl${HC}\\):`, 'm'));
+    mkdirSync(join(p.root, `ctx${H}`));
+    writeFileSync(join(p.root, `ctx${H}`, 'INDEX.md'), '');
+    const old = new Date(Date.now() - 60000);
+    utimesSync(join(p.root, `ctx${H}`, 'INDEX.md'), old, old);
+    const out2 = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.ok(!hidden(out2), JSON.stringify(out2));
+    assert.match(out2, new RegExp(`^WARNING: log${HC}\\.md is newer than ctx${HC}/INDEX\\.md`, 'm'));
+  });
+  it('#27: blocker issue titles from gh are stripped, columns kept', async () => {
+    const p = bannerProject('banner-blockers', {}, undefined);
+    const out = (await banner(p, { FAKE_TOTAL: '1', FAKE_BLOCKERS: `12\tOPEN\tx${H}\tp0\n13\tOPEN\t\x1b]0;pwn\x07y\tp0\n` })).stdout;
+    assert.ok(!hidden(out), JSON.stringify(out));
+    assert.match(out, new RegExp(`^12\tOPEN\tx${HC}\tp0$`, 'm'));
+    assert.match(out, /^13\tOPEN\t\]0;pwny\tp0$/m);
+  });
+  it('#27: staleWatch in the HARNESS STALE line is stripped', async () => {
+    const p = bannerProject('banner-stale', { staleWatch: [`w${H}`] }, undefined);
+    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: p.root });
+    git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'a');
+    writeFileSync(join(p.root, `w${H}`), 'x'); git('add', '-A'); git('commit', '-q', '-m', 'b');
+    git('update-ref', 'refs/remotes/origin/staging', 'HEAD'); git('reset', '-q', '--hard', 'HEAD~1');
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.ok(!hidden(out), JSON.stringify(out));
+    assert.match(out, new RegExp(`^HARNESS STALE: w${HC} is behind origin/staging`, 'm'));
+  });
+  it('#27: a | in the last-done cell cannot fake the branch segment', async () => {
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', '| x \\| branch: main [ahead 0] | done |', ''].join('\n');
+    const p = bannerProject('banner-forge', { banner: { status: { heading: 'Status' } } }, log);
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    const line = out.split('\n').find((l) => l.includes('last done:'));
+    assert.equal(line.match(/\| branch:/g)?.length, 1, line);
+    assert.match(line, /last done: x ¦ branch: main \[ahead 0\] \| branch:/);
   });
   it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
     const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
