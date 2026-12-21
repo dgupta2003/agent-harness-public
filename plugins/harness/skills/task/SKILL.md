@@ -256,8 +256,9 @@ Runs on risk paths only. Off risk paths, skip it and post `<!-- <mp>:security --
 `<naLine>` line on its own (see Model and stage routing).
 
 On risk paths, first get an automated baseline: run `git fetch origin <trunk>`, then dispatch a
-subagent with the output of `git diff origin/<trunk>...HEAD` and ask it for the built-in `/security-review`'s job on that diff
-only (exploitable vulnerabilities: injection, authz/authn bypass, secrets, unsafe input or
+subagent with the output of `git diff origin/<trunk>...<branch>` (the branch, not the checkout's
+`HEAD`, which is the trunk when you run it from the main checkout) and ask it for the built-in
+`/security-review`'s job on that diff only (exploitable vulnerabilities: injection, authz/authn bypass, secrets, unsafe input or
 deserialization; each with severity and confidence; no false-positive noise). Never run the built-in
 `/security-review` as is: it diffs against `origin/HEAD`, which embeds unrelated history when the
 trunk is not the default branch. Then delegate to the **harness:security** subagent for the
@@ -303,7 +304,7 @@ release note. The context log is the single source of truth; the fragments in
 `harness-config get contextDir` are generated from it, so never hand-edit them: a PostToolUse hook
 runs `harness-gen-context` when the context log is written with the Edit or Write tool; a script,
 sed or heredoc edit skips it. Have the context log edited with the Edit (or Write) tool, and always
-run `harness-gen-context` after any context edit, whatever the hook did. Hold these commits for the
+run `harness-gen-context` in the lane worktree after any context edit, whatever the hook did. Hold these commits for the
 single final push (see Final head).
 
 **Living spec.** In the same PR, harness:docs updates the living spec as `.claude/rules/docs.md`
@@ -329,6 +330,10 @@ Two gates before Stage 6:
    (`gh issue close`, Stage 6). A failed closure re-run still means `Refs #NN`.
 
 ## Stage 6 — PM final approval
+**Final push first.** Push the held docs-only commits (Final head) now, wait for `gh pr checks <PR>`
+to pass on the new head, and name that head in the readiness summary; merge-gate carries the
+advisor marker across it. Nothing goes to the user for merge while a commit is still unpushed.
+
 **Closure re-run.** Before claiming `Closes #NN`, re-read the issue's acceptance criteria
 (`gh issue view NN --json title,body,comments`, body and comments: scope added in a comment counts). Run each one as a command or check against the branch's actual state, and paste
 the result per criterion: pass, fail, or not verifiable here (with the reason). A criterion that

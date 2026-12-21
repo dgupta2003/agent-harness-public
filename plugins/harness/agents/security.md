@@ -21,7 +21,7 @@ Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sh
 
 ## Scope: project-specific invariants first
 Generic correctness is covered by the main session running `/harness:code-review` and
-the trunk-scoped security baseline (`git diff origin/<trunk>...HEAD`). Your value is the things
+the trunk-scoped security baseline (`git diff origin/<trunk>...<branch>`). Your value is the things
 those generic passes won't know: every item in
 `.claude/rules/security.md`. With no rules file, check at least:
 
