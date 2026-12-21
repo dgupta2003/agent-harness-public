@@ -610,6 +610,16 @@ describe('session-banner', () => {
     assert.match(line2, new RegExp(`last done: ${visible} \\| branch:`));
     assert.doesNotMatch(line2, bad);
   });
+  it('last done: C1, bidi, zero-width and tag characters are stripped too (#12 security review)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const tag = String.fromCodePoint(0xe0041);
+    const cell = `a\u009b31mb\u0085c \u202Ed\u2066e\u2069 f\u200Bg\uFEFFh${tag}i`;
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-cf', status, log);
+    const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+    assert.match(line, /last done: a31mbc de fghi \| branch:/);
+    assert.doesNotMatch(line, /[\p{Cc}\p{Cf}]/u);
+  });
   it('mergeGate on with no repo: one line says every merge is refused until repo is set', async () => {
     const p = bannerProject('banner-norepo', { repo: undefined }, undefined);
     const out = (await banner(p, { FAKE_LIST: '1' })).stdout;
