@@ -151,7 +151,8 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
    attempt): send the error, the diff, and what was tried. Ask: "Are we going the wrong way? Where's
    the real root cause?"
 3. **Before the Stage 6 final push and readiness summary:** send the spec plus amendments, the stage-marker evidence
-   and the not-verified list. Ask: "Did we miss anything? Is any claimed evidence not actually evidence?"
+   and the not-verified list. Ask: "Did we miss anything? Is any claimed evidence not actually evidence?
+   Does this change anything outside the stated Scope, or behave differently for any Must not change item?"
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
@@ -178,7 +179,10 @@ the spec (the Owner often adds scope in a comment; `gh issue view` alone prints 
 `--comments` alone may print only the comments). Pass the comments to the advisor and developer briefs. Then
 `gh issue comment <N> "started on <branch>"`. Name that issue in the banner.
 
-Then state the goal, success criteria, branch name, and file scope.
+Then state the goal, success criteria, branch name, and file scope, plus two lines passed verbatim into
+every agent brief: **Scope** (the feature and its items) and **Must not change** (the existing behaviour
+next to it that a reviewer can check; "none beyond the diff" for a tiny fix). Fixes for findings on the
+Scope stay in this run; anything else follows the scope rule in [finding-tags.md](finding-tags.md).
 
 For a feature or a bug fix, also name the change folder (`specs/changes/<YYYY-MM-DD>-<slug>/`, from
 `specs/changes/TEMPLATE.md`) and its proposal's current Status

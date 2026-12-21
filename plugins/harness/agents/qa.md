@@ -31,6 +31,7 @@ Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sh
 - re-run the sibling search on the final diff: for every raw or unfiltered read, trace the rows by
   caller into each imported helper (1-2 hops), not by grepping the field name per file
 - flag any changed behavior that is **untested** or any **regression risk**
+- walk each Must not change item from the brief and report it pass/fail in the checklist
 - **flag any test-only bypass in production code**: a production branch that exists only to make a
   test pass (a test-id prefix check, a relaxed guard under a test flag, a mock left in production
   code). Litmus: "would this branch exist if there were no tests?" If no, it's a finding: the mock
