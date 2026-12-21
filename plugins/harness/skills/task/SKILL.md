@@ -157,6 +157,7 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
+An advisor finding that the diff changes something outside Scope or a Must not change item is a BLOCKER.
 Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> <branch>` exits 0) for the
 single final push (see Stage 6).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as

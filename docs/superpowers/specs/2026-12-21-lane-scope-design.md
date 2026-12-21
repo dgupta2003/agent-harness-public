@@ -67,3 +67,12 @@ gate works, a different feature (out of scope).
 - Exact wording and placement in each file; keep each addition short.
 - A test or audit check pinning the new wording (ties in with issue #11).
 - This touches `skills/task/*`, `skills/code-review/*` and `agents/*`: a gate-change PR, maintainer merges.
+
+## Amendments
+- 2026-12-21 (checkpoint 2 advisor, after two review rounds flagged the same contradiction): the "My calls"
+  bullet "Security floor still applies to the PR's own diff. A security hole found outside scope is an Issue"
+  is struck. It narrowed the existing floor, which the PR's Must not change keeps. Now: the Security floor and
+  the HIGH-finding loop-back apply unchanged; the Scope rule never narrows them. Also from review: siblings of
+  the fixed pattern are in Scope; an Owner-approved gap widens Scope (Scope line updated); a fix that needs a
+  gate change stops and asks the Owner; the PR body repeats the Scope lines; an advisor finding of an
+  out-of-Scope change is a BLOCKER.

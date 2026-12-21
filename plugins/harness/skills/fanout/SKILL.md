@@ -35,7 +35,7 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
 - Brief every lane with "wrap test runs in `harness-test-lock`" (below) and "work only in your worktree".
 - Every lane brief carries its **Scope** and **Must not change** lines (`/harness:task` Stage 0), plus:
   "a finding outside Scope is an Issue, never a fix here; a process or gate question: ask the orchestrator,
-  don't improvise."
+  don't improvise. The Security floor and HIGH loop-back still apply (finding-tags.md)."
 
 ## 3. Test lock (one test / emulator run on the machine at a time)
 Wrap every test or emulator run in `harness-test-lock`: it waits for the machine-wide lock, runs the
