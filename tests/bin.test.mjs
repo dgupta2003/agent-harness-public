@@ -258,6 +258,51 @@ describe('smoke runs', () => {
     }
   });
 
+  test('harness-config: an unknown or misspelled key fails closed with 2 and names the closest key', () => {
+    for (const [extra, msg] of [
+      [{ mergegate: { enabled: true } }, 'unknown key mergegate (did you mean mergeGate?)'],
+      [{ comands: { test: 'x' } }, 'unknown key comands (did you mean commands?)'],
+      [{ mergeGate: { enable: true } }, 'unknown key mergeGate.enable (did you mean mergeGate.enabled?)'],
+      [{ guardWrite: { steer: { rsik: 'a.md' } } }, 'unknown key guardWrite.steer.rsik (did you mean guardWrite.steer.risk?)'],
+      [{ banner: { status: { header: 'x' } } }, 'unknown key banner.status.header (did you mean banner.status.heading?)'],
+      [{ commands: { tset: 'x' } }, 'unknown key commands.tset (did you mean commands.test?)'],
+      [{ zzzzzzzz: 1 }, 'unknown key zzzzzzzz'],
+    ]) {
+      const dir = project({ config: { prefix: 'p', trunk: 't', ...extra } });
+      const r = run('harness-config', ['get', 'trunk'], dir);
+      assert.equal(r.status, 2, JSON.stringify(extra));
+      assert.ok(r.stderr.includes(msg), `${JSON.stringify(extra)}: ${r.stderr}`);
+    }
+    const noGuess = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', zzzzzzzz: 1 } }));
+    assert.doesNotMatch(noGuess.stderr, /did you mean/);
+    for (const parent of [{ mergeGate: true }, { commands: 'npm test' }, { guardWrite: { steer: [] } }, { gc: null }]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', ...parent } }));
+      assert.equal(r.status, 2, JSON.stringify(parent));
+      assert.match(r.stderr, /must be an object/, JSON.stringify(parent));
+    }
+  });
+
+  test('harness-config: every documented key, the example and this repo config all pass', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const every = {
+      prefix: 'p', name: 'n', trunk: 't', prod: 'main', repo: 'o/r', riskPaths: '.claude/risk-paths', markerPrefix: 'm',
+      contextSource: '.context.md', contextDir: '.claude/context',
+      commands: { test: 'a', lint: 'b', typecheck: 'c', install: 'd' },
+      backlog: { blockerLabel: 'b', tracker: 1 },
+      mergeGate: { enabled: true, stages: ['qa'], naLine: 'n/a' },
+      guardWrite: { block: [], steer: { risk: 'r.md', strict: 's.md' } },
+      retro: { paths: ['src/'] }, staleWatch: ['.claude'], scenarioTests: [{ root: 'e2e', pattern: 'x' }],
+      benchmark: { required: true, since: '2026-12-18' }, advisor: { since: '' },
+      visual: { widths: [375], command: 'x' }, docsPaths: ['docs/**'], gc: { regenerable: ['.next'] },
+      banner: { status: { heading: 'Done' } }, auditAllowlist: '.audit-allowlist.json', minVersion: '0.1.0',
+    };
+    for (const config of [every, JSON.parse(readFileSync(join(root, 'examples/.claude/harness.json'), 'utf8')),
+      JSON.parse(readFileSync(join(root, '.claude/harness.json'), 'utf8'))]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config }));
+      assert.equal(r.status, 0, `${config.prefix}: ${r.stderr}`);
+    }
+  });
+
   test('audit-gate: allowlist file from config, blocks the rest', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', auditAllowlist: 'sec/allow.json' } });
     const via = (id) => ({ url: `https://x/${id}`, severity: 'high', name: 'pkg', title: 't' });
