@@ -114,7 +114,8 @@ marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accoun
   (`harness-docs-only <pushed head> <branch>` exits 0) as you go, and push once, as the last push.
 - **Any HIGH-severity security finding**: loop straight back to **harness:developer** on the same
   branch without asking, then re-run the affected review. Report the loop, don't request
-  permission for it.
+  permission for it. Exception: a fix that changes a gate, stage or process asks the Owner first (the Scope
+  rule in finding-tags.md); it is still made in this PR.
 
 ### Finding triage
 Every reviewer (the three `/harness:code-review` agents, harness:security, harness:qa, harness:ops)
@@ -127,6 +128,7 @@ starts each finding with one tag, `breaks:`, `gap:`, `unrelated:` or `nit:` (rul
   It is fixed in this PR; it is never a `nit:`, and only the Owner can defer it.
 - A `gap:` that is a product call goes to the Owner with the benchmark behind the recommended answer
   (`/harness:benchmark`).
+- **Scope:** a change outside the Stage 0 Scope is `breaks:`; the full rule is in finding-tags.md.
 - You may only raise a tag's severity, never lower it. If you think a reviewer's `breaks` is really
   a `gap` or a `nit`, ask the Owner and let them decide.
 - **Spiral breaker:** if two fix rounds each add a `gap` row, stop. Rewrite the proposal's scenario
@@ -151,10 +153,13 @@ It returns at most 10 bullets, each tagged BLOCKER, RISK or NIT with `file:line`
    attempt): send the error, the diff, and what was tried. Ask: "Are we going the wrong way? Where's
    the real root cause?"
 3. **Before the Stage 6 final push and readiness summary:** send the spec plus amendments, the stage-marker evidence
-   and the not-verified list. Ask: "Did we miss anything? Is any claimed evidence not actually evidence?"
+   and the not-verified list. Ask: "Did we miss anything? Is any claimed evidence not actually evidence?
+   Does this change anything outside the stated Scope, or behave differently for any Must not change item?"
 
 Triage the output like review findings. A BLOCKER becomes a loop-back to harness:developer or a
 question to the user. A RISK is fixed, filed as an Issue, or noted in the PR body. A NIT is dropped.
+An advisor finding that the diff changes something outside Scope or a Must not change item is a BLOCKER,
+unless an existing rule wins (the Scope rule in finding-tags.md).
 Hold any docs-only checkpoint 3 commit (`harness-docs-only <pushed head> <branch>` exits 0) for the
 single final push (see Stage 6).
 The advisor never edits code and never replaces a gate. Checkpoint 3's summary is posted as
@@ -178,7 +183,10 @@ the spec (the Owner often adds scope in a comment; `gh issue view` alone prints 
 `--comments` alone may print only the comments). Pass the comments to the advisor and developer briefs. Then
 `gh issue comment <N> "started on <branch>"`. Name that issue in the banner.
 
-Then state the goal, success criteria, branch name, and file scope.
+Then state the goal, success criteria, branch name, and file scope, plus two lines passed verbatim into
+every agent brief: **Scope** (the feature and its items) and **Must not change** (the existing behaviour
+next to it that a reviewer can check; "none beyond the diff" for a tiny fix). Fixes for findings on the
+Scope stay in this run; anything else follows the scope rule in [finding-tags.md](finding-tags.md).
 
 For a feature or a bug fix, also name the change folder (`specs/changes/<YYYY-MM-DD>-<slug>/`, from
 `specs/changes/TEMPLATE.md`) and its proposal's current Status
@@ -224,7 +232,8 @@ When Stage 1 runs superpowers subagent-driven-development, skip its final whole-
 ## Stage 1.5 — Pull request + code review (always runs; loops back)
 After the Stage 1 diff review is approved (see the risk-path gate above), commit the dev work on
 the branch, `git push -u origin <branch>`, and open a PR against `<trunk>` with `gh pr create`. The PR
-body uses the repo's `.github/pull_request_template.md` (Summary, Evidence, Merge danger, Polish,
+body repeats the Stage 0 Scope and Must not change lines, and uses the repo's
+`.github/pull_request_template.md` (Summary, Evidence, Merge danger, Polish,
 `Closes #<N>`). For a risk-path PR, Evidence must include the failing-first test from Stage 1, either
 its red commit or its red output.
 

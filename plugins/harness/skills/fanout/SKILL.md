@@ -33,6 +33,11 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
   fragments, and gives the lane its own dependencies (a copy-on-write clone when the lockfile matches,
   else an install; never a symlink to another tree's dependency folder). Its last output line is the path.
 - Brief every lane with "wrap test runs in `harness-test-lock`" (below) and "work only in your worktree".
+- Every lane brief carries its **Scope** and **Must not change** lines (`/harness:task` Stage 0), plus:
+  "a finding outside Scope is an Issue, never a fix here; a fix or question that changes a gate, stage or
+  process: ask the orchestrator, don't improvise. Existing rules win where they disagree (Security floor,
+  HIGH loop-back, sibling search, `gap:`: see `/harness:task` and finding-tags.md), except that a gate
+  change always asks first."
 
 ## 3. Test lock (one test / emulator run on the machine at a time)
 Wrap every test or emulator run in `harness-test-lock`: it waits for the machine-wide lock, runs the

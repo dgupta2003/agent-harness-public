@@ -1,0 +1,77 @@
+// Pins the scope wording ("Scope" / "Must not change") across the task pipeline, its "existing rule wins"
+// precedence, and the existing tag rules it must not disturb. Prose drifts silently; this makes a removal fail CI (#11, in part).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Whitespace is normalised so a rewrap does not break a pin.
+const read = (p) =>
+  readFileSync(new URL(`../plugins/harness/${p}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+const between = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
+
+test('task skill: Stage 0 states Scope and Must not change', () => {
+  const stage0 = between(read('skills/task/SKILL.md'), '## Stage 0', '## Stage 1');
+  assert.match(stage0, /\*\*Scope\*\*/);
+  assert.match(stage0, /\*\*Must not change\*\*/);
+});
+
+test('task skill: HIGH loop-back asks first when the fix changes a gate', () => {
+  const s = read('skills/task/SKILL.md');
+  assert.match(s, /Any HIGH-severity security finding\*\*: loop straight back[^]*?a fix that changes a gate, stage or process asks the Owner first/);
+});
+
+test('task skill: checkpoint 3 asks about Scope', () => {
+  const s = read('skills/task/SKILL.md');
+  assert.match(s, /outside the stated Scope/);
+  assert.match(s, /Must not change item/);
+  assert.match(s, /outside Scope or a Must not change item is a BLOCKER, unless an existing rule wins/);
+  assert.doesNotMatch(s, /out-of-Scope answer is `breaks:`/);
+});
+
+test('finding tags: out-of-scope change is breaks, gates are out of scope', () => {
+  const s = read('skills/task/finding-tags.md');
+  assert.match(s, /outside the stated Scope, or a different result for any Must not change item, is `breaks:`/);
+  assert.match(s, /gate, stage or process/);
+  assert.match(s, /approved `gap:`[^.]*widens Scope[^.]*update the Scope line/);
+  assert.match(s, /unless the task is about that gate: stop and ask the Owner, even when it is a fix for a finding on the Scope or a HIGH or Security-floor fix/);
+  assert.match(s, /the existing rule wins, except the gate stop above/);
+});
+
+test('finding tags: the security floor still wins inside Scope rules', () => {
+  const s = read('skills/task/finding-tags.md');
+  assert.match(s, /Security floor\.\*\* A HIGH security finding.*?is `breaks` whatever its tag/);
+  assert.match(s, /Where this rule and an existing rule disagree \(Security floor, HIGH loop-back, sibling search, `gap:`\), the existing rule wins/);
+  assert.doesNotMatch(s, /untouched code outside Scope is an Issue/);
+});
+
+test('task skill: PR body repeats Scope and Must not change', () => {
+  const s15 = between(read('skills/task/SKILL.md'), '## Stage 1.5', '## Stage 2');
+  assert.match(s15, /body repeats the Stage 0 Scope and Must not change lines/);
+});
+
+test('finding tags: existing rules kept', () => {
+  const s = read('skills/task/finding-tags.md');
+  assert.match(s, /`gap:` is for a real uncovered case/);
+  assert.match(s, /may only raise severity/);
+});
+
+test('code review: reviewer b checks Must not change', () => {
+  const b = between(read('skills/code-review/SKILL.md'), 'Reviewer b: spec fidelity', 'Reviewer c:');
+  assert.match(b, /Must not change/);
+  assert.match(b, /`breaks:`/);
+  assert.match(b, /in addition to/);
+  assert.match(b, /If no spec exists and the PR body has no Scope line/);
+});
+
+test('qa agent walks Must not change', () => {
+  assert.match(read('agents/qa.md'), /Must not change[^.]*nothing to walk/);
+});
+
+test('fanout: lane briefs carry Scope and Must not change', () => {
+  const s2 = between(read('skills/fanout/SKILL.md'), '## 2. Lanes', '## 3.');
+  assert.match(s2, /Scope/);
+  assert.match(s2, /Must not change/);
+  assert.match(s2, /ask the orchestrator/);
+  assert.match(s2, /a fix or question that changes a gate, stage or process: ask the orchestrator/);
+  assert.match(s2, /a gate change always asks first/);
+});
