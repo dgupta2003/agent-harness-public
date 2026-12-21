@@ -58,6 +58,8 @@ gate works, a different feature (out of scope).
 - Approach A (maintainer, 2026-12-21).
 - A fix that needs a gate, stage or process change stops and asks the maintainer, even when it is a fix for
   a finding on the Scope (maintainer, 2026-12-21). The only sign-off on an in-scope fix.
+- That stop also applies to a HIGH or Security-floor fix that changes a gate; asking does not defer the fix
+  (maintainer, 2026-12-21). This is the one exception to "the existing rule wins".
 
 ## My calls (builder may revisit)
 - ~~Security floor still applies to the PR's own diff.~~ Struck: see Amendments.

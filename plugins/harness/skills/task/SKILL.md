@@ -114,7 +114,8 @@ marker with a one-line reason. Only comments by OWNER/MEMBER/COLLABORATOR accoun
   (`harness-docs-only <pushed head> <branch>` exits 0) as you go, and push once, as the last push.
 - **Any HIGH-severity security finding**: loop straight back to **harness:developer** on the same
   branch without asking, then re-run the affected review. Report the loop, don't request
-  permission for it.
+  permission for it. Exception: a fix that changes a gate, stage or process asks the Owner first (the Scope
+  rule in finding-tags.md); it is still made in this PR.
 
 ### Finding triage
 Every reviewer (the three `/harness:code-review` agents, harness:security, harness:qa, harness:ops)

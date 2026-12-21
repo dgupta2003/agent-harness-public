@@ -1,5 +1,8 @@
 # Keep Each Task to Its Feature Implementation Plan
 
+> Superseded in detail by the spec's Decided and Amendments sections and by `tests/skill-wording.test.mjs`;
+> the steps below are the original plan, kept as written.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make "Scope" and "Must not change" part of every `/harness:task` run, and make out-of-scope behaviour changes a `breaks:` finding that reviewers, QA and the advisor check.
