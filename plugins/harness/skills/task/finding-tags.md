@@ -18,7 +18,7 @@ Reviewers tag each finding. The PM (the `/harness:task` orchestrator) applies th
   the Scope is in Scope wherever it lands, and an Owner-approved `gap:` widens Scope (update the Scope line in
   the PR body and in every later brief). Any other defect in code this PR does not change is `unrelated:`: an
   Issue, never a fix here (Stages 2-4 and the PM raise it; `/harness:code-review` drops it). Changing how a
-  gate, stage or process works is outside Scope unless the task is about that gate: stop and ask the Owner (a
-  fan-out lane asks the orchestrator). Where this rule and an existing rule disagree (Security floor, HIGH
-  loop-back, sibling search, `gap:`), the existing rule wins.
+  gate, stage or process works is outside Scope unless the task is about that gate: stop and ask the Owner,
+  even when it is a fix for a finding on the Scope (a fan-out lane asks the orchestrator). Where this rule and
+  an existing rule disagree (Security floor, HIGH loop-back, sibling search, `gap:`), the existing rule wins.
 - **The PM may only raise severity.** If the PM thinks a reviewer's `breaks` is really a `gap` or a `nit`, disputes go to the Owner.

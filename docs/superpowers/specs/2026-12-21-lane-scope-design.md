@@ -56,6 +56,8 @@ gate works, a different feature (out of scope).
 ## Decided
 - In-scope review fixes need no extra approval (maintainer, 2026-12-21).
 - Approach A (maintainer, 2026-12-21).
+- A fix that needs a gate, stage or process change stops and asks the maintainer, even when it is a fix for
+  a finding on the Scope (maintainer, 2026-12-21). The only sign-off on an in-scope fix.
 
 ## My calls (builder may revisit)
 - ~~Security floor still applies to the PR's own diff.~~ Struck: see Amendments.
