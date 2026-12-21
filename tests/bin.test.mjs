@@ -300,6 +300,14 @@ describe('smoke runs', () => {
     assert.equal(run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 1 } })).status, 2, 'required key not a string');
   });
 
+  test('is-risk-path: a last list line without a trailing newline still counts (#14)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/a/*\nsrc/pay/*');
+    const r = run('harness-is-risk-path', ['src/pay/x.ts'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/x.ts\n');
+  });
+
   test('harness-config: every documented key, the example and this repo config all pass', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..');
     const every = {
