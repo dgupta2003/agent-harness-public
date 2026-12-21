@@ -15,7 +15,7 @@
 - The two lines are named exactly **Scope** and **Must not change**.
 - Out-of-scope behaviour change = `breaks:` (revert in this PR); out-of-scope discovery = `unrelated:` (Issue only).
 - Changing how a gate, stage or process works is out of scope unless the task is about that gate.
-- Security floor applies to the PR's own diff; a hole found outside Scope is an Issue, HIGH goes to the Owner.
+- The Security floor and HIGH loop-back apply unchanged (spec Amendments, 2026-12-21).
 - No project literals in plugin files (CI greps). Keep each addition short; no line over ~110 columns.
 - Gate-change PR (`skills/task/*`, `skills/code-review/*`, `agents/*`): maintainer merges.
 
