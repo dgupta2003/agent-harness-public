@@ -21,7 +21,8 @@ Read-only. Never `git checkout`, `switch`, `stash` or `reset`; use `git show <sh
 
 ## Scope: project-specific invariants first
 Generic correctness is covered by the main session running `/harness:code-review` and
-the security-review baseline on `git diff origin/<trunk>...HEAD`. Your value is the things those generic passes won't know: every item in
+the trunk-scoped security baseline (`git diff origin/<trunk>...HEAD`). Your value is the things
+those generic passes won't know: every item in
 `.claude/rules/security.md`. With no rules file, check at least:
 
 - **Auth & session:** every protected route or layout verifies the session; role checks are correct.

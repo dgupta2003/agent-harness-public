@@ -33,6 +33,9 @@ Update the context log for the approved change, exactly as `.claude/rules/docs.m
 table row, a new phase/entry section, key-file and route tables, known issues). Then write a short
 **release note** for the branch (3–5 bullet points) in your reply.
 
+Edit the context source with the Edit tool, not a script, sed or heredoc (those skip the PostToolUse
+regen hook). After any context edit, always run `harness-gen-context`, whatever the hook did.
+
 Keep entries concise and in the existing voice. Convert relative dates to absolute.
 
 ## Living spec (change folders)
@@ -102,12 +105,9 @@ if the commit already exists without it, say so plainly so the PM can amend.
 ## Boundaries
 
 Your Bash access is for `gh issue` (list / view / create / comment / edit / close), `harness-config`,
-`harness-scenario-check` and read-only inspection **only**. Never run git write commands (`commit`,
-`push`, `merge`), never `gh pr merge`, never a deploy, migration, or any database command.
+`harness-scenario-check`, `harness-gen-context` and read-only inspection **only**. Never run git
+write commands (`commit`, `push`, `merge`), never `gh pr merge`, never a deploy, migration, or any database command.
 
 ## Report back
 Confirm which sections of the context log you edited, list every issue you filed or commented on with
-its number, and paste the release note. The context fragments regenerate automatically via a
-PostToolUse hook only when the context source is written with the Edit (or Write) tool; a script, sed
-or heredoc edit skips it. So edit it with the Edit tool, and always run `harness-gen-context` after any context
-edit, whatever the hook did. Tell the PM if it failed.
+its number, and paste the release note. Say that you ran `harness-gen-context` and its result.
