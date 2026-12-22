@@ -661,15 +661,16 @@ describe('session-banner', () => {
     assert.match(out, new RegExp(`^12\tOPEN\tx${HC}\tp0$`, 'm'));
     assert.match(out, /^13\tOPEN\t\]0;pwny\tp0$/m);
   });
-  it('#27: staleWatch in the HARNESS STALE line is stripped', async () => {
-    const p = bannerProject('banner-stale', { staleWatch: [`w${H}`] }, undefined);
+  it('#27: staleWatch and trunk in the HARNESS STALE line are stripped', async () => {
+    const trunk = 'st\u202Eag\u200Be'; // refs allow bidi and zero-width characters
+    const p = bannerProject('banner-stale', { staleWatch: [`w${H}`], trunk }, undefined);
     const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: p.root });
     git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'a');
     writeFileSync(join(p.root, `w${H}`), 'x'); git('add', '-A'); git('commit', '-q', '-m', 'b');
-    git('update-ref', 'refs/remotes/origin/staging', 'HEAD'); git('reset', '-q', '--hard', 'HEAD~1');
+    assert.equal(git('update-ref', `refs/remotes/origin/${trunk}`, 'HEAD').status, 0); git('reset', '-q', '--hard', 'HEAD~1');
     const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
     assert.ok(!hidden(out), JSON.stringify(out));
-    assert.match(out, new RegExp(`^HARNESS STALE: w${HC} is behind origin/staging`, 'm'));
+    assert.match(out, new RegExp(`^HARNESS STALE: w${HC} is behind origin/stage\\. Owner:`, 'm'));
   });
   it('#27 review: a branch name with bidi or zero-width characters is stripped', async () => {
     const p = bannerProject('banner-branch', {}, undefined);

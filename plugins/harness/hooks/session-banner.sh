@@ -11,7 +11,7 @@ set -uo pipefail
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
-# Every config value, config error, gh text, the branch name and the last-done cell is shown through
+# Every config value, config error, blocker text, the branch name and the last-done cell is shown through
 # clean() (#12, #27): the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then
 # | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (500 for the
 # config error) marked with …. One class, one place, every field.
@@ -47,7 +47,7 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
     inside && /^\|/ && !/^\|[ :|-]+\|?[ ]*$/ { row = $0 }
     END { print row }' "$src" | node -e '
       // First cell, markdown-aware: \| is a literal pipe (shown as ¦ by clean()), a | inside a code span
-      // (any backtick run closed by a run of the same length) does not end the cell. Cut at 80 characters, marked with ….
+      // (any backtick run closed by a run of the same length) does not end the cell. clean() (above) does the cut.
       // Capped: an unmatched backtick run rescans the rest, so a huge hostile row must not stall the hook.
       const s = require("fs").readFileSync(0, "utf8").trim().replace(/^\|/, "").slice(0, 4096);
       let out = "", i = 0;
