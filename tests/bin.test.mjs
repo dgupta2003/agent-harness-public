@@ -593,6 +593,19 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     assert.equal(run('harness-is-risk-path', ['x'], dir, posix).status, 1, 'an empty list matches nothing');
   });
 
+  test('is-risk-path prints matched paths literally in every bash mode (#42)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'q*\n-n\n');
+    const paths = ['q\\r', '-n', 'q\\c-tail', 'README.md'];
+    const plain = run('harness-is-risk-path', paths, dir);
+    const posix = run('harness-is-risk-path', paths, dir, { POSIXLY_CORRECT: '1' });
+    for (const r of [plain, posix]) {
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, 'q\\r\n-n\nq\\c-tail\n');
+    }
+    assert.equal(posix.stdout, plain.stdout, 'same stdout in both modes');
+  });
+
   test('doctor names why the risk list could not be parsed (#33)', () => {
     const dir = project();
     put(dir, '.claude/risk-paths', 'src/*\n');
@@ -628,13 +641,14 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     assert.ok(r.stderr.includes("gone\\342\\200\\213\\330\\234\\\\x.txt"), `the matcher's %q form: octal bytes, backslash doubled: ${r.stderr}`);
   });
 
-  test('scenarioTests elements need string root and a pattern that compiles (#30)', () => {
+  test('scenarioTests elements need string root and a non-empty pattern that compiles (#30, #40)', () => {
     for (const [st, msg] of [
       [[{}], 'scenarioTests[0] must have string "root" and "pattern" (got {})'],
       [[{ root: 'e2e', pattern: 'x' }, { root: 'e2e' }], 'scenarioTests[1] must have string "root" and "pattern"'],
       [[{ root: 'e2e', pattern: 1 }], 'scenarioTests[0] must have string "root" and "pattern"'],
       [[{ root: 1, pattern: 'x' }], 'scenarioTests[0] must have string "root" and "pattern"'],
       [[{ root: 'e2e', pattern: '(' }], 'scenarioTests[0].pattern is not a valid regex'],
+      [[{ root: 'e2e', pattern: '' }], 'scenarioTests[0].pattern must not be empty'],
     ]) {
       const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', scenarioTests: st } }));
       assert.equal(r.status, 2, JSON.stringify(st));
@@ -643,6 +657,9 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     const sc = run('harness-scenario-check', [], project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{}] } }));
     assert.equal(sc.status, 2, sc.stderr);
     assert.ok(sc.stderr.includes('scenarioTests[0] must have'), sc.stderr);
+    const empty = run('harness-scenario-check', [], project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{ root: 'e2e', pattern: '' }] } }));
+    assert.equal(empty.status, 2, empty.stderr);
+    assert.ok(empty.stderr.includes('scenarioTests[0].pattern must not be empty'), empty.stderr);
     const ok = project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{ root: 'e2e', pattern: '\\.spec\\.ts$' }] } });
     assert.equal(run('harness-config', ['get', 'trunk'], ok).status, 0);
   });

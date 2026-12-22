@@ -42,7 +42,7 @@ EOF
     shopt -s nocasematch
     [ "$skip" = 1 ] && continue
     for g in "${incl[@]+"${incl[@]}"}"; do
-      if [[ "$rel" == $g ]]; then echo "$rel"; hit=0; break; fi
+      if [[ "$rel" == $g ]]; then printf '%s\n' "$rel"; hit=0; break; fi # not echo: xpg_echo in POSIX mode (#42)
     done
   done
   return $hit

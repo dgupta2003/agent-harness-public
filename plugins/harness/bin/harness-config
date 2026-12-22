@@ -5,7 +5,7 @@
 //   exit 2  harness.json unreadable/invalid, a required key missing, a key not in SCHEMA (a typo would
 //           otherwise switch a feature off silently), a non-object where SCHEMA has an object, a leaf or
 //           list element not of its SCHEMA type, a scenarioTests element without string root and pattern (or
-//           whose pattern does not compile), a *.since that is not a real YYYY-MM-DD date or "", or a
+//           whose pattern is empty or does not compile), a *.since that is not a real YYYY-MM-DD date or "", or a
 //           minVersion that is not X.Y.Z digits or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Also: exit 1 when `doctor` found a fail, 64 on bad usage.
@@ -176,13 +176,14 @@ function badConfig(c) {
     if (v !== undefined && v !== '' && !isDate(v))
       return `${k} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(v)})`;
   }
-  // harness-scenario-check builds new RegExp(pattern): undefined would match every file (#30). A non-array
+  // harness-scenario-check builds new RegExp(pattern): undefined or '' would match every file (#30, #40). A non-array
   // or non-object element is left to unknownKey's type message.
   const st = Array.isArray(c.scenarioTests) ? c.scenarioTests : [];
   for (const [i, t] of st.entries()) {
     if (!isObj(t)) continue;
     if (typeof t.root !== 'string' || typeof t.pattern !== 'string')
       return `scenarioTests[${i}] must have string "root" and "pattern" (got ${JSON.stringify(t)})`;
+    if (t.pattern === '') return `scenarioTests[${i}].pattern must not be empty (it would match every file)`;
     try {
       new RegExp(t.pattern);
     } catch (e) {
@@ -208,10 +209,13 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
   }
 }
 
-// Config strings get printed: control characters (C0, DEL, C1) show as \xNN; bidi marks, line/paragraph
-// separators and invisible characters (U+061C, U+180E, U+200B-F, U+2060-4, U+FEFF) as \uXXXX, never raw
-// (#13, #31). A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC; text that
-// already has escapes (a JSON-quoted value, an echoed regex) shows them doubled too.
+// Applied to the config error text (exit 2 from every command that reads the config: all but --help/-h/help/
+// no arguments, --self-check, plugin-root and root; plain `doctor` shows it as its fail line, the rest on
+// stderr via load()) and to every `doctor` line; values printed by `get` and `sh` stay raw (their callers
+// quote or clean them). Control characters (C0, DEL, C1) show as \xNN; U+061C, U+180E, U+200B-F, U+202A-E, U+2028/9, U+2060-4, U+2066-9 and
+// U+FEFF (bidi marks, line/paragraph separators, invisible characters) as \uXXXX, never raw (#13, #31, #45).
+// A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC; text that already has
+// escapes (a JSON-quoted value, an echoed regex) shows them doubled too.
 const escapeControl = (s) =>
   s.replace(/[\\\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g, (ch) => {
     const n = ch.charCodeAt(0);
@@ -428,6 +432,7 @@ function selfCheck() {
   assert(unknownKey({ mergeGate: { stages: [null] } }) === 'mergeGate.stages must be an array of strings (got [null])' && !unknownKey({ visual: { widths: [1] }, scenarioTests: [{}] }), 'list element types');
   assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
   assert(badConfig({ scenarioTests: [{}] }).startsWith('scenarioTests[0] must') && badConfig({ scenarioTests: [{ root: 'e', pattern: '(' }] }) && !badConfig({ scenarioTests: [{ root: 'e', pattern: 'x' }] }), 'scenarioTests elements');
+  assert(badConfig({ scenarioTests: [{ root: 'e', pattern: '' }] }).startsWith('scenarioTests[0].pattern must not be empty'), 'empty pattern fails');
   assert(escapeControl('a\\x1b\u200b') === 'a\\\\x1b\\u200b', 'backslash doubled; invisible characters escaped');
   assert(badConfig({ minVersion: 'v1.0.0' }).startsWith('minVersion must') && !badConfig({ minVersion: '' }) && !badConfig({ minVersion: '1.2.3' }), 'minVersion is X.Y.Z or ""');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
