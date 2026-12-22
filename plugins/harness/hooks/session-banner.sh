@@ -12,10 +12,10 @@ set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
 # Every config value, config error, blocker text, the branch name and the last-done cell is shown through
-# clean() (#12, #27): the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then
-# | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (500 for the
-# config error) marked with …. One class, one place, every field.
-export HARNESS_STRIP='[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
+# clean() (#12, #27): the strip class below (\p{C} = Cc Cf Cs Co Cn since #39, default-ignorables,
+# U+2028/U+2029) goes first, then | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut
+# at 80 characters (500 for the config error) marked with …. One class, one place, every field.
+export HARNESS_STRIP='[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
 clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
   .replace(/\|/g, "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
 cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
