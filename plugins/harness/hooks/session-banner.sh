@@ -11,13 +11,32 @@ set -uo pipefail
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
+# Every config value, config error, blocker text, the branch name and the last-done cell is shown through
+# clean() (#12, #27): the strip class below (Cc/Cf, default-ignorables, U+2028/U+2029) goes first, then
+# | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut at 80 characters (500 for the
+# config error) marked with …. One class, one place, every field.
+export HARNESS_STRIP='[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
+clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
+  .replace(/\|/g, "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
 cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
-  *) echo "WARNING: $cfg"; exit 0 ;;
+  *) # The error quotes the repo's own keys and values: stripped, and cut at 500 (not 80: it names the file
+     # to fix), so a hostile key can't fill the context (#27 security review).
+     msg=$(node -e "$clean_js"' console.log(clean(process.argv[1], 500))' -- "$cfg" 2>/dev/null)
+     echo "WARNING: ${msg:-harness-config: .claude/harness.json is invalid (run harness-config doctor)}"; exit 0 ;;
 esac
 src="$HC_contextSource"; index="$HC_contextDir/INDEX.md"
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)  # refs allow bidi, zero-width and | (#27 review)
+d_branch="" d_name="" d_min="" d_stale="" d_trunk="" d_src="" d_dir="" d_label=""
+{ IFS= read -r -d '' d_name; IFS= read -r -d '' d_min; IFS= read -r -d '' d_stale; IFS= read -r -d '' d_trunk
+  IFS= read -r -d '' d_src; IFS= read -r -d '' d_dir; IFS= read -r -d '' d_label
+  IFS= read -r -d '' d_branch; } < <(node -e "$clean_js
+  for (const v of process.argv.slice(1)) process.stdout.write(clean(v) + '\0');" -- "$HC_name" "$HC_minVersion" \
+  "$HC_staleWatch" "$HC_trunk" "$src" "$HC_contextDir" "$HC_backlog_blockerLabel" \
+  "$branch" 2>/dev/null)
 
 # Last finished item (#8): the first cell of the last row of the table under the configured heading in
 # the context log. Rows need not be numbered. No heading configured => say nothing rather than guess.
@@ -27,8 +46,8 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
     /^#+ / { sub(/^#+ +/, ""); inside = ($0 == ENVIRON["HEADING"]); next }
     inside && /^\|/ && !/^\|[ :|-]+\|?[ ]*$/ { row = $0 }
     END { print row }' "$src" | node -e '
-      // First cell, markdown-aware: \| is a literal pipe, a | inside a code span (any backtick run
-      // closed by a run of the same length) does not end the cell. Cut at 80 characters, marked with ….
+      // First cell, markdown-aware: \| is a literal pipe (shown as ¦ by clean()), a | inside a code span
+      // (any backtick run closed by a run of the same length) does not end the cell. clean() (above) does the cut.
       // Capped: an unmatched backtick run rescans the rest, so a huge hostile row must not stall the hook.
       const s = require("fs").readFileSync(0, "utf8").trim().replace(/^\|/, "").slice(0, 4096);
       let out = "", i = 0;
@@ -44,20 +63,18 @@ if [ -n "$HC_banner_status_heading" ] && [ -f "$src" ]; then
         if (end < 0) { out += run; i = j; continue; }
         out += s.slice(i, end).replace(/\\\|/g, "|"); i = end;
       }
-      // Every Cc/Cf character (C0, DEL, C1, bidi, zero-width, BOM, tags), every default-ignorable
-      // one (variation selectors, fillers) and U+2028/U+2029 from a hostile log goes before the cut (#12).
-      const c = [...out.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu, "").trim()];
-      console.log(c.length > 80 ? c.slice(0, 79).join("") + "…" : c.join(""));' 2>/dev/null)
+      // clean() (above): HARNESS_STRIP before the cut (#12), and | shown as ¦ (#27).
+      '"$clean_js"'
+      console.log(clean(out));' 2>/dev/null)
   case "$last" in Phase|"") last="" ;; esac  # only the header row => nothing finished yet
 fi
-branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 upstream=$(git status -sb 2>/dev/null | head -1 | grep -oE '\[(ahead|behind)[^]]*\]')
 
 # Tripwire (plan advisor #3/#5): the project expects at least minVersion of this plugin.
 if [ -n "$HC_minVersion" ]; then
   have=$(node -e 'console.log(require(process.argv[1]).version)' "$here/../.claude-plugin/plugin.json" 2>/dev/null)
   if ! node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))process.exit((a[i]||0)>(b[i]||0)?0:1)}' "${have:-0}" "$HC_minVersion"; then
-    echo "HARNESS OUTDATED: plugin harness ${have:-unknown} < minVersion $HC_minVersion in .claude/harness.json. Run: claude plugin update harness@agent-harness"
+    echo "HARNESS OUTDATED: plugin harness ${have:-unknown} < minVersion $d_min in .claude/harness.json. Run: claude plugin update harness@agent-harness"
   fi
 fi
 
@@ -67,9 +84,9 @@ if [ "$HC_mergeGate_enabled" = true ] && [ -z "$HC_repo" ]; then
 fi
 
 if [ -n "$last" ]; then
-  echo "$HC_name — last done: $last | branch: ${branch:-unknown} ${upstream}"
+  echo "$d_name — last done: $last | branch: ${d_branch:-unknown} ${upstream}"
 else
-  echo "$HC_name | branch: ${branch:-unknown} ${upstream}"
+  echo "$d_name | branch: ${d_branch:-unknown} ${upstream}"
 fi
 
 # Stale harness (#1090, F1): this checkout's hooks/agents/scripts lag the trunk, so the session enforces
@@ -81,24 +98,26 @@ set -f
 # shellcheck disable=SC2086
 if [ -n "$git_dir" ] && [ "$git_dir" = "$common_dir" ] &&
   [ -n "$(git log --oneline -1 "HEAD..origin/$HC_trunk" -- $HC_staleWatch 2>/dev/null)" ]; then
-  echo "HARNESS STALE: $HC_staleWatch is behind origin/$HC_trunk. Owner: git pull --ff-only"
+  echo "HARNESS STALE: $d_stale is behind origin/$d_trunk. Owner: git pull --ff-only"
 fi
 set +f
 
 if [ -f "$src" ] && [ -f "$index" ]; then
   if [ "$src" -nt "$index" ]; then
-    echo "WARNING: $src is newer than $index — fragments are STALE. Run: harness-gen-context"
+    echo "WARNING: $d_src is newer than $d_dir/INDEX.md — fragments are STALE. Run: harness-gen-context"
   fi
 elif [ -f "$src" ]; then
-  echo "WARNING: $HC_contextDir/ is missing. Run: harness-gen-context"
+  echo "WARNING: $d_dir/ is missing. Run: harness-gen-context"
 fi
 
 # Backlog. Blockers first and always; the rest only as a count, so a long backlog
 # can't crowd out the phase/branch lines above.
 blockers=$(gh issue list --label "$HC_backlog_blockerLabel" --state open --limit 20 2>/dev/null)
 if [ -n "$blockers" ]; then
-  echo "OPEN BLOCKERS ($HC_backlog_blockerLabel):"
-  echo "$blockers"
+  echo "OPEN BLOCKERS ($d_label):"
+  # Titles are anyone's text: each tab-separated column through clean(), lines and tabs kept.
+  printf %s "$blockers" | node -e "$clean_js"'
+    for (const l of require("fs").readFileSync(0, "utf8").split("\n")) console.log(l.split("\t").map((v) => clean(v)).join("\t"));' 2>/dev/null
 fi
 
 # Exact count (#7): the search API's total, not a capped list length. Fallback: list up to 1000, and
