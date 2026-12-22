@@ -7,7 +7,8 @@ three review waves.
 **Breaking: stricter config values.**
 - `minVersion` must be `X.Y.Z` (digits) or `""`; anything else (`v1.2.3`, `latest`) makes the config invalid
   (exit 2). `""` means no floor. (#15, #26)
-- Array settings check their element types: `mergeGate.stages: [null, 1]` is invalid. (#13, #26)
+- Array settings check their element types: `mergeGate.stages: [null, 1]` and `visual.widths: ["375"]` are
+  invalid. (#13, #26)
 - Each `scenarioTests` entry needs a string `root` and a `pattern` that compiles, or the config is invalid and the
   message names the entry. (#30, #37)
 
@@ -30,8 +31,10 @@ three review waves.
 - `guard-write`: its strict-only check had the same last-line bug. (#28, #34)
 - `harness-is-risk-path` works in bash POSIX mode (`sh`, `POSIXLY_CORRECT`); a list it cannot read during a match
   now exits 2 (treat as risk) instead of answering "no risk". (#32, #37)
-- `harness-config`: error text, printed config values and the missing-list path are escaped (control, bidi and
-  invisible characters as `\xNN` / `\uXXXX`); doctor's `gh auth status` check times out after 5 s and warns. (#13, #26, #31, #37)
+- `harness-config`: the config error text and every `doctor` line are escaped (control characters as `\xNN`, bidi
+  and invisible characters as `\uXXXX`, a backslash doubled). `get` and `sh` still print values raw for their
+  callers. `harness-is-risk-path` prints a missing list path shell-escaped (`printf %q`, octal bytes). Doctor's
+  `gh auth status` check times out after 5 s and warns. (#13, #26, #31, #37)
 - `doctor` says why it could not parse the risk list (no `bash` on PATH, an older matcher beside it, or an
   unreadable list), suggests the right key for a miscased required key, and reports a `scripts/harness` symlink to
   the plugin's `bin/` as ok. (#29, #33, #37)
@@ -45,9 +48,15 @@ three review waves.
   `scenarioTests` entry it reports; until then the harness fails closed in that project.
 - Projects that vendor `scripts/harness/` (the pre-push gate): re-copy the plugin's `bin/*` and `package.json`.
   An older copy reads risk lists differently from the plugin (the last-line fix) and accepts values the plugin now
-  rejects; doctor names an older matcher if it finds one.
+  rejects. Doctor warns when `scripts/harness/` differs from the plugin's `bin/`.
 - Banner text changes: in the values above, tabs, emoji joiners and other invisible characters disappear, long
   values end in `…`, and `|` shows as `¦`.
+
+**Known limitations** (deferred by the maintainer)
+- An empty `scenarioTests` `pattern` is still accepted and matches every file (#40).
+- The banner strip does not yet cover every `\p{C}` character (private use, unassigned) (#39), and look-alike
+  characters (`｜`, `│`) or plain text such as ` — last done: ` can still imitate parts of the banner line (#43).
+- `harness-is-risk-path` prints invisible characters as octal (`%q`), not `\uXXXX` like `harness-config` (#41).
 
 ## 0.6.0 — 2026-12-21
 Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
