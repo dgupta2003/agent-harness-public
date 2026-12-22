@@ -209,9 +209,10 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
   }
 }
 
-// Applied to the config error text (load(): every subcommand, `get`/`sh` included, exit 2) and to every
-// `doctor` line; values printed by `get` and `sh` stay raw (their callers quote or clean them). Control
-// characters (C0, DEL, C1) show as \xNN; U+061C, U+180E, U+200B-F, U+202A-E, U+2028/9, U+2060-4, U+2066-9 and
+// Applied to the config error text (exit 2 from every command that reads the config: all but --help/-h/help/
+// no arguments, --self-check, plugin-root and root; plain `doctor` shows it as its fail line, the rest on
+// stderr via load()) and to every `doctor` line; values printed by `get` and `sh` stay raw (their callers
+// quote or clean them). Control characters (C0, DEL, C1) show as \xNN; U+061C, U+180E, U+200B-F, U+202A-E, U+2028/9, U+2060-4, U+2066-9 and
 // U+FEFF (bidi marks, line/paragraph separators, invisible characters) as \uXXXX, never raw (#13, #31, #45).
 // A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC; text that already has
 // escapes (a JSON-quoted value, an echoed regex) shows them doubled too.
