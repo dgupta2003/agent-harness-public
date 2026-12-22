@@ -155,7 +155,11 @@ function main([base, head]) {
     env: { ...process.env, CLAUDE_PROJECT_DIR: root },
   });
   if (risk.status === 0) {
-    console.log(`not docs-only: ${escapePath(risk.stdout.split('\n')[0])} is on the risk-path list`);
+    // A match may hold a newline, so find which changed file the output starts with (the longest, so a
+    // changed `a` cannot shadow the match `a\nb.md`) rather than cutting at the first line.
+    const hit = files.filter((f) => risk.stdout.startsWith(`${f}\n`)).sort((x, y) => y.length - x.length)[0]
+      ?? risk.stdout.split('\n')[0];
+    console.log(`not docs-only: ${escapePath(hit)} is on the risk-path list`);
     process.exit(1);
   }
   if (risk.status !== 1) {
