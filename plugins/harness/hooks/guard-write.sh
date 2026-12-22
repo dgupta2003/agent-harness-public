@@ -100,7 +100,7 @@ for g in $HC_guardWrite_block; do
 done
 set +f
 
-shopt -u nocasematch  # steering matches like harness-is-risk-path: case-sensitive
+shopt -u nocasematch  # the `# @strict-paths` marker is exact-case; strict_only's include globs are not (below)
 
 # --- 2. Risk-path steering (paths: config riskPaths) ---------------------------------
 # A path matched only by the `# @strict-paths` block (access, CSP, data layer, harness) gets the
@@ -111,10 +111,13 @@ strict_only() {
         case "$line" in '# @strict-paths'*) sec=strict; continue ;; esac
         line="${line%%#*}"; line="${line//[[:space:]]/}"
         { [ -z "$line" ] || [ "${line:0:1}" = "!" ]; } && continue
+        # Include globs match any letter case, like harness-is-risk-path (#36).
+        shopt -s nocasematch
         # shellcheck disable=SC2053
         if [[ "$rel" == $line ]]; then
             if [ "$sec" = pay ]; then pay=1; else strict=1; fi
         fi
+        shopt -u nocasematch
     done < "$root/$HC_riskPaths"
     [ "$pay" = 0 ] && [ "$strict" = 1 ]
 }

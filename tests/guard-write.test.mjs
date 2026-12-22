@@ -1,4 +1,4 @@
-// guard-write.sh strict_only(): the risk list's last line counts with or without a trailing newline (#28).
+// guard-write.sh strict_only(): the last risk-list line counts with or without a trailing newline (#28); includes match any letter case (#36).
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -57,4 +57,24 @@ describe('guard-write strict_only: last risk-list line', () => {
       assert.equal(steer(root, 'src/auth/login.ts'), 'RISK NOTE');
     });
   }
+});
+
+// strict_only() matches include lines case-insensitively, like harness-is-risk-path (#36).
+describe('guard-write strict_only: letter case', () => {
+  it('a case variant of a strict-only path gets the strict note', () => {
+    const root = project('case-strict', 'src/pay/*\n# @strict-paths\nsrc/auth/*\n');
+    assert.equal(steer(root, 'SRC/AUTH/login.ts'), 'STRICT NOTE');
+    assert.equal(steer(root, 'Src/Pay/charge.ts'), 'RISK NOTE');
+  });
+
+  it('a case variant of a path in both sections stays risk', () => {
+    const root = project('case-both', 'src/*\n# @strict-paths\nsrc/auth/*\n');
+    assert.equal(steer(root, 'SRC/AUTH/login.ts'), 'RISK NOTE');
+  });
+
+  it('`!` exclusions stay exact-case: a case variant of an excluded file is not exempt', () => {
+    const root = project('case-excl', 'src/pay/*\n# @strict-paths\nsrc/auth/*\n!src/auth/ok.ts\n');
+    assert.equal(steer(root, 'src/auth/ok.ts'), '');
+    assert.equal(steer(root, 'SRC/AUTH/ok.ts'), 'STRICT NOTE');
+  });
 });
