@@ -15,9 +15,12 @@ here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
 # clean() (#12, #27): the strip class below (\p{C} = Cc Cf Cs Co Cn since #39, default-ignorables,
 # U+2028/U+2029) goes first, then | becomes ¦ (a cell must not forge the "| branch:" segment), then a cut
 # at 80 characters (500 for the config error) marked with …. One class, one place, every field.
+# #43: the vertical-bar look-alikes in the class next to | (box drawing, fullwidth, dental click, ...) become
+# ¦ too. Not exhaustive: plain visible text such as "l" or "I" is accepted (maintainer, #43).
 export HARNESS_STRIP='[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
 clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
-  .replace(/\|/g, "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
+  .replace(/[|\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01]/g,
+    "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
 cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
 case $? in
   0) eval "$cfg" ;;
@@ -115,9 +118,16 @@ fi
 blockers=$(gh issue list --label "$HC_backlog_blockerLabel" --state open --limit 20 2>/dev/null)
 if [ -n "$blockers" ]; then
   echo "OPEN BLOCKERS ($d_label):"
-  # Titles are anyone's text: each tab-separated column through clean(), lines and tabs kept.
+  # Titles are anyone's text: each tab-separated column through clean(), lines and tabs kept. gh rows are
+  # number, state, title, labels, updated (#43): a row with more than 5 columns has tabs in its title, so the
+  # extra columns are joined back into the title with a space. A tab in a label name is folded into the
+  # title the same way: still one column, still cleaned. Rows of 5 columns or fewer are kept as they are.
   printf %s "$blockers" | node -e "$clean_js"'
-    for (const l of require("fs").readFileSync(0, "utf8").split("\n")) console.log(l.split("\t").map((v) => clean(v)).join("\t"));' 2>/dev/null
+    for (const l of require("fs").readFileSync(0, "utf8").split("\n")) {
+      let c = l.split("\t");
+      if (c.length > 5) c = [c[0], c[1], c.slice(2, -2).join(" "), ...c.slice(-2)];
+      console.log(c.map((v) => clean(v)).join("\t"));
+    }' 2>/dev/null
 fi
 
 # Exact count (#7): the search API's total, not a capped list length. Fallback: list up to 1000, and
