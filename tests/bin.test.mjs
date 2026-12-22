@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -554,5 +554,122 @@ describe('smoke runs', () => {
     const { totals } = JSON.parse(r.stdout);
     assert.equal(totals.sessions, 2);
     assert.equal(totals.usd, 3);
+  });
+});
+
+describe('config and matcher follow-ups (#29-#33)', () => {
+  // A PATH with node, git and a gh that is signed in; bash only when asked.
+  const toolPath = (withBash = true) => {
+    const d = mkdtempSync(join(tmpdir(), 'harness-path-'));
+    symlinkSync(process.execPath, join(d, 'node'));
+    for (const t of withBash ? ['git', 'bash'] : ['git'])
+      symlinkSync(execFileSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).trim(), join(d, t));
+    writeFileSync(join(d, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    return d;
+  };
+  // A copy of bin/ (with package.json, as the README's cp line makes it) at <dir>/<rel>.
+  const copyBin = (dir, rel) => {
+    cpSync(BIN, join(dir, rel), { recursive: true });
+    cpSync(join(BIN, '..', 'package.json'), join(dir, rel, 'package.json'));
+    return join(dir, rel);
+  };
+  const doctorAt = (bin, dir, withBash = true) =>
+    spawnSync(join(bin, 'harness-config'), ['doctor'], { cwd: dir, encoding: 'utf8', env: { ...baseEnv, PATH: toolPath(withBash) } });
+
+  test('is-risk-path works in bash POSIX mode (#32)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/pay/*\n!src/pay/ok.ts\n');
+    const posix = { POSIXLY_CORRECT: '1' };
+    let r = run('harness-is-risk-path', ['src/pay/x.ts', 'src/pay/ok.ts', 'README.md'], dir, posix);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/x.ts\n');
+    assert.equal(run('harness-is-risk-path', ['README.md'], dir, posix).status, 1, 'no match is still 1');
+    r = run('harness-is-risk-path', [], dir, { ...posix, HARNESS_RISK_LIST_FILE: join(dir, '.claude/risk-paths') });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/*\n!src/pay/ok.ts\n');
+    r = run('harness-is-risk-path', ['--self-check'], dir, posix);
+    assert.equal(r.status, 0, r.stderr);
+    put(dir, '.claude/risk-paths', '# only comments\n');
+    assert.equal(run('harness-is-risk-path', ['x'], dir, posix).status, 1, 'an empty list matches nothing');
+  });
+
+  test('doctor names why the risk list could not be parsed (#33)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/*\n');
+    let r = doctorAt(BIN, dir, false);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /^fail {2}riskPaths: could not parse \.claude\/risk-paths: bash is not on PATH/m);
+    // A vendored copy with an older matcher (no list mode: zero args is "no match", exit 1).
+    const bin = copyBin(mkdtempSync(join(tmpdir(), 'harness-old-')), 'bin');
+    writeFileSync(join(bin, 'harness-is-risk-path'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    r = doctorAt(bin, dir);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /^fail {2}riskPaths: could not parse .*harness-is-risk-path beside this harness-config has no list mode.*re-copy the plugin's bin\/\*/m);
+    assert.doesNotMatch(r.stdout, /needs bash/);
+    writeFileSync(join(bin, 'harness-is-risk-path'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+    assert.match(doctorAt(bin, dir).stdout, /^fail {2}riskPaths: could not parse \.claude\/risk-paths: harness-is-risk-path could not read it/m);
+  });
+
+  test('invisible characters and backslashes print escaped (#31)', () => {
+    const dir = project({ config: { prefix: 'p\u061c\u200b\u200c\u200d\ufeffq', trunk: 'a\\x1b\u001b' } });
+    put(dir, '.claude/risk-paths', 'src/*\n');
+    let r = run('harness-config', ['doctor'], dir);
+    assert.doesNotMatch(r.stdout, /[\u061c\u200b-\u200d\ufeff]/);
+    assert.match(r.stdout, /prefix p\\u061c\\u200b\\u200c\\u200d\\ufeffq, /);
+    assert.match(r.stdout, /trunk a\\\\x1b\\x1b$/m, 'a literal backslash prints doubled, unlike an escape');
+    writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 't', 'k\ufeff\\': 1 }));
+    r = run('harness-config', ['get', 'trunk'], dir);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /unknown key k\\ufeff\\\\ /);
+    const gone = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u200b\u061c\\x.txt' } });
+    r = run('harness-is-risk-path', ['x'], gone);
+    assert.equal(r.status, 2);
+    assert.doesNotMatch(r.stderr, /[\u061c\u200b]/);
+    assert.ok(r.stderr.includes("gone\\342\\200\\213\\330\\234\\\\x.txt"), `the matcher's %q form: octal bytes, backslash doubled: ${r.stderr}`);
+  });
+
+  test('scenarioTests elements need string root and a pattern that compiles (#30)', () => {
+    for (const [st, msg] of [
+      [[{}], 'scenarioTests[0] must have string "root" and "pattern" (got {})'],
+      [[{ root: 'e2e', pattern: 'x' }, { root: 'e2e' }], 'scenarioTests[1] must have string "root" and "pattern"'],
+      [[{ root: 'e2e', pattern: 1 }], 'scenarioTests[0] must have string "root" and "pattern"'],
+      [[{ root: 1, pattern: 'x' }], 'scenarioTests[0] must have string "root" and "pattern"'],
+      [[{ root: 'e2e', pattern: '(' }], 'scenarioTests[0].pattern is not a valid regex'],
+    ]) {
+      const r = run('harness-config', ['get', 'trunk'], project({ config: { prefix: 'p', trunk: 't', scenarioTests: st } }));
+      assert.equal(r.status, 2, JSON.stringify(st));
+      assert.ok(r.stderr.includes(msg), `${JSON.stringify(st)}: ${r.stderr}`);
+    }
+    const sc = run('harness-scenario-check', [], project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{}] } }));
+    assert.equal(sc.status, 2, sc.stderr);
+    assert.ok(sc.stderr.includes('scenarioTests[0] must have'), sc.stderr);
+    const ok = project({ config: { prefix: 'p', trunk: 't', scenarioTests: [{ root: 'e2e', pattern: '\\.spec\\.ts$' }] } });
+    assert.equal(run('harness-config', ['get', 'trunk'], ok).status, 0);
+  });
+
+  test('a miscased required key gets a did-you-mean; exit stays 2 (#29)', () => {
+    const r = run('harness-config', ['get', 'prefix'], project({ config: { prefix: 'p', Trunk: 't' } }));
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /missing trunk \(found "Trunk": did you mean trunk\?\)/);
+    const none = run('harness-config', ['get', 'prefix'], project({ config: { prefix: 'p' } }));
+    assert.doesNotMatch(none.stderr, /did you mean/);
+  });
+
+  test('doctor: symlinked scripts/harness, a vendored copy, no manifest version (#29)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/*\n');
+    mkdirSync(join(dir, 'scripts'));
+    symlinkSync(BIN, join(dir, 'scripts', 'harness'));
+    let r = doctorAt(BIN, dir);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.stdout, /^ok {4}scripts\/harness\/: a symlink to this plugin's bin\/$/m);
+    assert.doesNotMatch(r.stdout, /run the plugin's harness-config doctor/);
+    const vend = project();
+    put(vend, '.claude/risk-paths', 'src/*\n');
+    const bin = copyBin(vend, 'scripts/harness');
+    r = doctorAt(bin, vend);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.stdout, /^warn {2}scripts\/harness\/: this is the vendored copy; run the plugin's harness-config doctor to compare$/m);
+    assert.match(r.stdout, /^warn {2}plugin: no manifest version at .*; cannot check minVersion$/m);
   });
 });

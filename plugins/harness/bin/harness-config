@@ -4,12 +4,13 @@
 //   exit 3  no harness.json: the harness is OFF for this project; callers exit 0 silently.
 //   exit 2  harness.json unreadable/invalid, a required key missing, a key not in SCHEMA (a typo would
 //           otherwise switch a feature off silently), a non-object where SCHEMA has an object, a leaf or
-//           list element not of its SCHEMA type, a *.since that is not a real YYYY-MM-DD date or "", or a
+//           list element not of its SCHEMA type, a scenarioTests element without string root and pattern (or
+//           whose pattern does not compile), a *.since that is not a real YYYY-MM-DD date or "", or a
 //           minVersion that is not X.Y.Z digits or "": callers fail closed.
 //   exit 0  value(s) printed.
 // Also: exit 1 when `doctor` found a fail, 64 on bad usage.
 // Usage: see USAGE below (`harness-config --help`).
-import { readFileSync, existsSync, readdirSync, realpathSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, realpathSync, lstatSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -175,6 +176,19 @@ function badConfig(c) {
     if (v !== undefined && v !== '' && !isDate(v))
       return `${k} must be a YYYY-MM-DD date or "" (got ${JSON.stringify(v)})`;
   }
+  // harness-scenario-check builds new RegExp(pattern): undefined would match every file (#30). A non-array
+  // or non-object element is left to unknownKey's type message.
+  const st = Array.isArray(c.scenarioTests) ? c.scenarioTests : [];
+  for (const [i, t] of st.entries()) {
+    if (!isObj(t)) continue;
+    if (typeof t.root !== 'string' || typeof t.pattern !== 'string')
+      return `scenarioTests[${i}] must have string "root" and "pattern" (got ${JSON.stringify(t)})`;
+    try {
+      new RegExp(t.pattern);
+    } catch (e) {
+      return `scenarioTests[${i}].pattern is not a valid regex: ${e.message}`;
+    }
+  }
   // A non-numeric floor compares as 0.0.0 and never fires (#15). '' means no floor.
   if (typeof c.minVersion === 'string' && c.minVersion !== '' && !/^\d+\.\d+\.\d+$/.test(c.minVersion))
     return `minVersion must be X.Y.Z digits or "" (got ${JSON.stringify(c.minVersion)})`;
@@ -194,11 +208,14 @@ export function projectRoot(env = process.env, cwd = process.cwd()) {
   }
 }
 
-// Config strings get printed: control characters (C0, DEL, C1) show as \xNN, bidi and line/paragraph
-// separators as \uXXXX, never raw (#13).
+// Config strings get printed: control characters (C0, DEL, C1) show as \xNN; bidi marks, line/paragraph
+// separators and invisible characters (U+061C, U+180E, U+200B-F, U+2060-4, U+FEFF) as \uXXXX, never raw
+// (#13, #31). A backslash prints doubled, so a literal `\x1b` in a config reads `\\x1b`, not ESC; text that
+// already has escapes (a JSON-quoted value, an echoed regex) shows them doubled too.
 const escapeControl = (s) =>
-  s.replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, (ch) => {
+  s.replace(/[\\\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g, (ch) => {
     const n = ch.charCodeAt(0);
+    if (ch === '\\') return '\\\\';
     return n > 0xff ? `\\u${n.toString(16).padStart(4, '0')}` : `\\x${n.toString(16).padStart(2, '0')}`;
   });
 
@@ -219,7 +236,12 @@ function loadRaw(root) {
   }
   if (!c || typeof c !== 'object' || Array.isArray(c))
     return { state: 'invalid', error: `${file}: not a JSON object` };
-  const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]);
+  // A miscased or misspelt required key ("Trunk") is named here: the unknown-key check runs after this one.
+  const stray = Object.keys(c).filter((k) => !Object.hasOwn(SCHEMA, k));
+  const missing = REQUIRED.filter((k) => typeof c[k] !== 'string' || !c[k]).map((k) => {
+    const near = closest(k, stray);
+    return near ? `${k} (found ${JSON.stringify(near)}: did you mean ${k}?)` : k;
+  });
   if (missing.length) return { state: 'invalid', error: `${file}: missing ${missing.join(', ')}` };
   const bad = badConfig(c) || unknownKey(c);
   if (bad) return { state: 'invalid', error: `${file}: ${bad}` };
@@ -267,7 +289,7 @@ function doctor(root) {
     if (level === 'fail') failed = true;
     console.log(`${level.padEnd(4)}  ${escapeControl(msg)}`);
   };
-  const r = load(root);
+  const r = loadRaw(root); // say() escapes; load() would escape the error twice (a backslash doubles each time)
   if (r.state === 'off') {
     say('fail', `config: no .claude/harness.json in ${root}: the harness is off here. Start with ` +
       `{ "prefix": "<short id>", "trunk": "<branch PRs target>" }; every key: ${join(PLUGIN_ROOT, 'README.md')}`);
@@ -296,7 +318,13 @@ function doctor(root) {
   if (parsed === null)
     say('fail', `riskPaths: ${c.riskPaths} missing or unreadable: harness-is-risk-path fails closed (every file is risk)`);
   else if (parsed.error || parsed.status !== 0)
-    say('fail', `riskPaths: could not parse ${c.riskPaths} with harness-is-risk-path (needs bash)`);
+    say('fail', `riskPaths: could not parse ${c.riskPaths}: ${
+      parsed.error?.code === 'ENOENT' ? 'bash is not on PATH (harness-is-risk-path needs it)'
+      // List mode never exits 1; an older matcher without it reads zero args as "no match" (#33).
+      : parsed.status === 1 ? `the harness-is-risk-path beside this harness-config has no list mode (an older copy): ` +
+        `re-copy the plugin's bin/* into ${BIN}`
+      : parsed.status === 2 ? 'harness-is-risk-path could not read it'
+      : `harness-is-risk-path failed (${parsed.error?.message || `exit ${parsed.status ?? parsed.signal}`})`}`);
   else {
     const globs = parsed.stdout.split('\n').filter(Boolean);
     const empty = globs.filter((g) => g === '!');
@@ -327,8 +355,11 @@ function doctor(root) {
 
   const vend = join(root, 'scripts', 'harness');
   if (!existsSync(vend)) say('ok', 'scripts/harness/: not vendored (only the optional pre-push gate needs it)');
+  // existsSync passed, but realpath can still fail if the folder goes away in between: then compare it as
+  // a copy, which warns on any drift.
   else if ((() => { try { return realpathSync(vend) === realpathSync(BIN); } catch { return false; } })())
-    say('warn', 'scripts/harness/: this is the vendored copy; run the plugin\'s harness-config doctor to compare');
+    if (lstatSync(vend).isSymbolicLink()) say('ok', 'scripts/harness/: a symlink to this plugin\'s bin/');
+    else say('warn', 'scripts/harness/: this is the vendored copy; run the plugin\'s harness-config doctor to compare');
   else {
     const want = [...readdirSync(BIN).map((f) => [join(BIN, f), f]), [join(PLUGIN_ROOT, 'package.json'), 'package.json']];
     const drift = want.filter(([src, f]) => readOr(join(vend, f)) !== readOr(src)).map(([, f]) => f);
@@ -396,6 +427,8 @@ function selfCheck() {
   assert(unknownKey({ mergeGate: { enabled: 'yes' } }) === 'mergeGate.enabled must be a boolean (got "yes")' && unknownKey({ staleWatch: 'x' }).includes('an array'), 'leaf types');
   assert(unknownKey({ mergeGate: { stages: [null] } }) === 'mergeGate.stages must be an array of strings (got [null])' && !unknownKey({ visual: { widths: [1] }, scenarioTests: [{}] }), 'list element types');
   assert(cmpVersion('0.10.0', '0.9.1') > 0 && cmpVersion('0.5.8', '0.5.8') === 0, 'version compare');
+  assert(badConfig({ scenarioTests: [{}] }).startsWith('scenarioTests[0] must') && badConfig({ scenarioTests: [{ root: 'e', pattern: '(' }] }) && !badConfig({ scenarioTests: [{ root: 'e', pattern: 'x' }] }), 'scenarioTests elements');
+  assert(escapeControl('a\\x1b\u200b') === 'a\\\\x1b\\u200b', 'backslash doubled; invisible characters escaped');
   assert(badConfig({ minVersion: 'v1.0.0' }).startsWith('minVersion must') && !badConfig({ minVersion: '' }) && !badConfig({ minVersion: '1.2.3' }), 'minVersion is X.Y.Z or ""');
   // plugin-root is the folder above bin/ (a vendored copy has no manifest there, so do not require one).
   assert(PLUGIN_ROOT === join(dirname(fileURLToPath(import.meta.url)), '..'), 'plugin-root is the parent of bin/');
