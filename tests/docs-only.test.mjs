@@ -169,5 +169,12 @@ describe('harness-docs-only', () => {
     assert.equal(risk.stdout, 'not docs-only: docs/payments/a\\u{202e}\\u{200b}\\x1b.md is on the risk-path list\n');
     assert.doesNotMatch(risk.stdout + risk.stderr, raw);
   });
+  it('#49: the cannot-diff message escapes the refs it was given', () => {
+    const r = repo();
+    const res = run(r, 'main\x1b[31m\u202e\\x', head(r));
+    assert.equal(res.status, 2);
+    assert.equal(res.stderr, `harness-docs-only: cannot diff main\\x1b[31m\\u{202e}\\\\x..${head(r)}\n`);
+    assert.doesNotMatch(res.stdout + res.stderr, /[\x1b\u202e]/);
+  });
   it('--self-check passes', () => assert.equal(spawnSync(TOOL, ['--self-check']).status, 0));
 });
