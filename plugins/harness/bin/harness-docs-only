@@ -5,6 +5,7 @@
 //
 //   harness-docs-only <base> <head>   exit 0 docs-only, 1 not (prints the first non-docs path), 2 error
 //   harness-docs-only --self-check
+// Printed paths and refs are escaped (control, bidi and invisible characters as \xNN / \u{…}).
 //
 // Docs paths: config `docsPaths` (default specs/**, docs/**, root *.md) plus the context log; a docs
 // path must also be a plain non-executable file with a document/image extension (DOC_EXT)
@@ -132,7 +133,7 @@ function main([base, head]) {
         } catch {} // file absent at that commit
       }
   } catch {
-    console.error(`harness-docs-only: cannot diff ${base}..${head}`);
+    console.error(`harness-docs-only: cannot diff ${escapePath(base)}..${escapePath(head)}`);
     process.exit(2);
   }
   if (!entries.length) process.exit(0);
