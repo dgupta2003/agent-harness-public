@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.7.0 — 2026-12-21
+Scope rules for every task, a security-hardening pass on the gate tools and the session banner, and fixes from
+three review waves.
+
+**Breaking: stricter config values.**
+- `minVersion` must be `X.Y.Z` (digits) or `""`; anything else (`v1.2.3`, `latest`) makes the config invalid
+  (exit 2). `""` means no floor. (#15, #26)
+- Array settings check their element types: `mergeGate.stages: [null, 1]` is invalid. (#13, #26)
+- Each `scenarioTests` entry needs a string `root` and a `pattern` that compiles, or the config is invalid and the
+  message names the entry. (#30, #37)
+
+**Task pipeline: keep each task to its feature** (#17, #20, #23, #35)
+- Stage 0 states two lines that go into every agent brief and the PR body: **Scope** (the feature) and **Must not
+  change** (the neighbouring behaviour a reviewer can check). Spec reviewer b, QA and the final advisor check them.
+- A change to behaviour outside Scope is `breaks:` (revert it). A pre-existing defect or a non-polish improvement
+  noticed outside Scope is `unrelated:` (an Issue, never a fix in that PR); polish outside Scope is a `nit:` line.
+  A pre-existing defect inside Scope on a line the PR changes is `breaks:`.
+- A fix that changes a gate, stage or process stops and asks the Owner first, even for an in-Scope, HIGH or
+  security-floor fix; asking does not defer the fix. Otherwise, where the Scope rule and an existing rule disagree
+  (security floor, HIGH loop-back, sibling search, `gap:`), the existing rule wins.
+- Fan-out lane briefs carry the Scope lines and route out-of-Scope findings the same way.
+- A test pins this wording and four earlier instructions (single final docs push, trunk-scoped security
+  baseline, code review posted via `harness-marker`, advisor marker on the pushed head). (#11)
+
+**Fixes**
+- `harness-is-risk-path`: a last risk-list line without a trailing newline was ignored (fail-open); it now counts.
+  `harness-config doctor` reads the list with the same parser. (#14, #26)
+- `guard-write`: its strict-only check had the same last-line bug. (#28, #34)
+- `harness-is-risk-path` works in bash POSIX mode (`sh`, `POSIXLY_CORRECT`); a list it cannot read during a match
+  now exits 2 (treat as risk) instead of answering "no risk". (#32, #37)
+- `harness-config`: error text, printed config values and the missing-list path are escaped (control, bidi and
+  invisible characters as `\xNN` / `\uXXXX`); doctor's `gh auth status` check times out after 5 s and warns. (#13, #26, #31, #37)
+- `doctor` says why it could not parse the risk list (no `bash` on PATH, an older matcher beside it, or an
+  unreadable list), suggests the right key for a miscased required key, and reports a `scripts/harness` symlink to
+  the plugin's `bin/` as ok. (#29, #33, #37)
+- Session banner: every value it prints from a cloned repo or `gh` (config values, blocker issue titles, the branch
+  name, the "last done" cell) has control and invisible characters stripped, is cut at 80 characters, and shows
+  `|` as `¦`, so a value cannot fake the ` | branch:` part. The config-error warning is stripped and cut at 500.
+  (#12, #22, #27, #38)
+
+**Upgrading**
+- Run `harness-config doctor` from a Claude Code session after updating. Fix any `minVersion`, array element or
+  `scenarioTests` entry it reports; until then the harness fails closed in that project.
+- Projects that vendor `scripts/harness/` (the pre-push gate): re-copy the plugin's `bin/*` and `package.json`.
+  An older copy reads risk lists differently from the plugin (the last-line fix) and accepts values the plugin now
+  rejects; doctor names an older matcher if it finds one.
+- Banner text changes: in the values above, tabs, emoji joiners and other invisible characters disappear, long
+  values end in `…`, and `|` shows as `¦`.
+
 ## 0.6.0 — 2026-12-21
 Fixes from a real-project trial of 0.5.8, and first-run fixes for new adopters.
 
