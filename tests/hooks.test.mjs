@@ -661,6 +661,32 @@ describe('session-banner', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout), 'abc d');
   });
+  // #43 (b): vertical-bar look-alikes must not forge the "| branch:" segment either. Not exhaustive.
+  const BARS = /[\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01]/u;
+  it('last done: vertical-bar look-alikes are shown as ¦ like | (#43)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    for (const [i, bar] of ['\uFF5C', '\u2502', '\u2223', '\u01C0', '\u2F01'].entries()) {
+      const p = bannerProject(`banner-bar-${i}`, status, row(`x ${bar} branch: main`));
+      const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+      assert.match(line, /last done: x ¦ branch: main \| branch:/, `U+${bar.codePointAt(0).toString(16)}`);
+      assert.doesNotMatch(line, BARS);
+    }
+  });
+  it('#43: a vertical-bar look-alike in a config value (name) is shown as ¦ too', async () => {
+    const p = bannerProject('banner-bar-name', { name: 'n\uFF5C branch: x\u2503' }, '# log\n');
+    const out = (await banner(p, { FAKE_TOTAL: '1' })).stdout;
+    assert.match(out, /^n¦ branch: x¦ \| branch:/m);
+    assert.doesNotMatch(out, BARS);
+  });
+  it('#43: a tab in a blocker title does not add columns (folded into the title)', async () => {
+    const p = bannerProject('banner-blocker-tabs', {}, undefined);
+    const out = (await banner(p, { FAKE_TOTAL: '1',
+      FAKE_BLOCKERS: '7\tOPEN\tfake\t99\tOPEN\treal title\tbug\t2026-01-01T00:00:00Z\n' })).stdout;
+    const rows = out.split('\n').filter((l) => l.startsWith('7\t'));
+    assert.deepEqual(rows, ['7\tOPEN\tfake 99 OPEN real title\tbug\t2026-01-01T00:00:00Z']);
+    assert.doesNotMatch(out, /^99\t/m);
+  });
   // #27: every other value the banner echoes from a cloned repo's config or from gh gets the #12 strip.
   const H = 'a\x1b[31mb\u202Ec\u200Bd\u2028e\x07f';
   const HC = 'a\\[31mbcdef'; // as a RegExp source
