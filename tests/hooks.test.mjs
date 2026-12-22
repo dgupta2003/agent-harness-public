@@ -631,6 +631,36 @@ describe('session-banner', () => {
     assert.match(line, /last done: abc def \| branch:/);
     assert.doesNotMatch(line, /\p{Default_Ignorable_Code_Point}/u);
   });
+  it('last done: private-use characters (Co, BMP and planes 15/16) are stripped too (#39)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const cell = `a\uE000b${String.fromCodePoint(0xf0000)}c ${String.fromCodePoint(0x10fffd)}d${String.fromCodePoint(0x100000)}e`;
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-co', status, log);
+    const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+    assert.match(line, /last done: abc de \| branch:/);
+    assert.doesNotMatch(line, /\p{Co}/u);
+  });
+  it('last done: unassigned code points and noncharacters (Cn) are stripped too (#39)', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const cell = `a\u0378b\uFFFEc \uFDD0d${String.fromCodePoint(0x10ffff)}e`;
+    const log = ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const p = bannerProject('banner-cn', status, log);
+    const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+    assert.match(line, /last done: abc de \| branch:/);
+    assert.doesNotMatch(line, /\p{Cn}/u);
+  });
+  it('clean(): lone surrogates (Cs) are stripped by the strip class (#39)', () => {
+    // Unit-level on purpose: a lone surrogate cannot reach clean() end to end, since Node decodes files,
+    // argv and stdin as UTF-8 and turns surrogate bytes into U+FFFD first. So evaluate the hook's own
+    // HARNESS_STRIP and clean_js, read from session-banner.sh, on a string that holds lone surrogates.
+    const src = readFileSync(HOOK('session-banner.sh'), 'utf8');
+    const strip = src.match(/^export HARNESS_STRIP='([^']*)'$/m)[1];
+    const cleanJs = src.match(/^clean_js='([^']*)'$/m)[1];
+    const r = spawnSync(process.execPath, ['-e', `${cleanJs} process.stdout.write(JSON.stringify(clean("a\\uD800b\\uDFFFc \\uDBFFd")))`],
+      { env: { ...process.env, HARNESS_STRIP: strip }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout), 'abc d');
+  });
   // #27: every other value the banner echoes from a cloned repo's config or from gh gets the #12 strip.
   const H = 'a\x1b[31mb\u202Ec\u200Bd\u2028e\x07f';
   const HC = 'a\\[31mbcdef'; // as a RegExp source
