@@ -19,8 +19,8 @@ Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insens
   a miscased path to a strict-only pattern gets the strict note, not the risk note. The `# @strict-paths` marker
   and `harness-is-risk-path`'s `!` excludes stay exact-case. (#36, #46)
 - `harness-is-risk-path` prints matches with `printf '%s\n'`, not `echo`, so a matched path prints literally in
-  every bash mode: one named `-n` or `-e` was swallowed in normal mode, and a backslash was interpreted in POSIX
-  mode. Exit codes are unchanged. (#42, #47)
+  every bash mode: one named `-n` or `-e` was swallowed where `xpg_echo` is off (normal mode), and a backslash was
+  interpreted where it is on (POSIX mode in macOS's bash 3.2). Exit codes are unchanged. (#42, #47)
 - `harness-docs-only` escapes the paths and refs it prints (`not docs-only: …`, the odd-mode and risk-list
   messages, `cannot diff <base>..<head>`): the banner's character class plus the backslash, as `\\`, `\xNN`
   (up to U+00FF) or `\u{…}`. Exit codes and the docs-only decision are unchanged. (#49, #52)
@@ -43,7 +43,7 @@ Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insens
   (accepted, #43), and the look-alike bar list is not exhaustive (#51).
 - `harness-config` passes some characters the banner strips through raw in error text and doctor lines (soft
   hyphen, U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters, private-use and unassigned code
-  points, among others): its list is narrower than the class the banner and `harness-docs-only` each copy, and
+  points, among others): its list is narrower than the class the banner uses and `harness-docs-only` copies, and
   `harness-config` (`\uXXXX`), `harness-docs-only` (`\u{…}`) and `harness-is-risk-path` (`%q`) escape
   differently (#48). `harness-is-risk-path` keeps printing a missing list path
   shell-escaped (`printf %q`) (maintainer decision, #41).
