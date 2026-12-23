@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.8.0 — 2026-12-23
+Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive strict steering, stricter
+`scenarioTests`, literal matcher output and escaped `harness-docs-only` messages.
+
+**Breaking: an empty `scenarioTests` pattern is invalid.**
+- `harness-config`: `scenarioTests[N].pattern: ""` makes the config invalid (exit 2,
+  `scenarioTests[N].pattern must not be empty (it would match every file)`). It used to match every file.
+  `harness-scenario-check` reads the config the same way, so it fails closed too. (#40, #47)
+
+**Fixes**
+- Session banner: the strip class is now all of `\p{C}` (adds private use, unassigned and noncharacters, lone
+  surrogates) plus default-ignorables and U+2028/U+2029. Common vertical-bar look-alikes (fullwidth `｜`,
+  box-drawing verticals, `∣`, the dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs
+  keeps 5 columns: the extra columns are joined back into the title with spaces. (#39, #43, #50)
+- `guard-write`: the strict-only check matches include globs in any letter case, like `harness-is-risk-path`, so
+  a miscased path to a strict-only pattern gets the strict note, not the risk note. `!` excludes and the
+  `# @strict-paths` marker stay exact-case. (#36, #46)
+- `harness-is-risk-path` prints matches with `printf '%s\n'`, not `echo`, so a path with a backslash or named
+  `-n` prints literally in bash POSIX mode too. Exit codes are unchanged. (#42, #47)
+- `harness-docs-only` escapes the paths and refs it prints (`not docs-only: …`, the odd-mode and risk-list
+  messages, `cannot diff <base>..<head>`): the banner's character class plus the backslash, as `\\`, `\xNN`
+  (up to U+00FF) or `\u{…}`. Exit codes and the docs-only decision are unchanged. (#49, #52)
+- Docs: the README and the comment above `harness-config`'s `escapeControl` say exactly what is escaped and
+  how, and the README describes the banner's value cleaning. (#45, #47)
+
+**Upgrading**
+- Run `harness-config doctor` from a Claude Code session after updating. Replace a `scenarioTests` entry's
+  `pattern: ""` with a real pattern, or remove the entry; until then the harness fails closed in that project.
+- Projects that vendor `scripts/harness/` (the pre-push gate): re-copy the plugin's `bin/*`. An older copy
+  still accepts an empty pattern and prints matches and docs-only messages the old way. Doctor warns when
+  `scripts/harness/` differs from the plugin's `bin/`.
+- Banner text changes: private-use and unassigned characters disappear, look-alike bars show as `¦`, and a
+  tab inside a blocker title shows as a space (a tab in a label name moves part of it into the title).
+- `guard-write`: a miscased path to a strict-only pattern now gets the strict note. A path that also matches an
+  include above `# @strict-paths` in any case gets the risk note (before, only an exact-case match did).
+
+**Known limitations** (open issues)
+- Plain visible text such as ` — last done: ` inside a value can still imitate part of the banner line
+  (accepted, #43), and the look-alike bar list is not exhaustive (#51).
+- `harness-config` passes some invisible characters through raw in error text and doctor lines (soft hyphen,
+  U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters); the banner, `harness-config` and
+  `harness-docs-only` keep three copies of the character class and two escape formats (#48).
+- `harness-docs-only`'s risk message prints a matched path that holds a newline cut at the newline (escaped;
+  the decision is unaffected), because `harness-is-risk-path` prints one match per line (#53).
+
 ## 0.7.0 — 2026-12-21
 Scope rules for every task, a security-hardening pass on the gate tools and the session banner, and fixes from
 three review waves.
