@@ -44,7 +44,8 @@ Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insens
 - `harness-config` passes some characters the banner strips through raw in error text and doctor lines (soft
   hyphen, U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters, private-use and unassigned code
   points, among others): its list is narrower than the class the banner and `harness-docs-only` each copy, and
-  the three tools print three escape formats (#48). `harness-is-risk-path` keeps printing a missing list path
+  `harness-config` (`\uXXXX`), `harness-docs-only` (`\u{…}`) and `harness-is-risk-path` (`%q`) escape
+  differently (#48). `harness-is-risk-path` keeps printing a missing list path
   shell-escaped (`printf %q`) (maintainer decision, #41).
 - `harness-docs-only`'s risk message prints a matched path that holds a newline cut at the newline (escaped;
   the decision is unaffected), because `harness-is-risk-path` prints one match per line (#53).
