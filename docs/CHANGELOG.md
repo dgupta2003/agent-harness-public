@@ -15,8 +15,8 @@ Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive s
   box-drawing verticals, `∣`, the dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs
   keeps 5 columns: the extra columns are joined back into the title with spaces. (#39, #43, #50)
 - `guard-write`: the strict-only check matches include globs in any letter case, like `harness-is-risk-path`, so
-  a miscased path to a strict-only pattern gets the strict note, not the risk note. `!` excludes and the
-  `# @strict-paths` marker stay exact-case. (#36, #46)
+  a miscased path to a strict-only pattern gets the strict note, not the risk note. The `# @strict-paths` marker
+  and `harness-is-risk-path`'s `!` excludes stay exact-case. (#36, #46)
 - `harness-is-risk-path` prints matches with `printf '%s\n'`, not `echo`, so a path with a backslash or named
   `-n` prints literally in bash POSIX mode too. Exit codes are unchanged. (#42, #47)
 - `harness-docs-only` escapes the paths and refs it prints (`not docs-only: …`, the odd-mode and risk-list
@@ -39,9 +39,11 @@ Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive s
 **Known limitations** (open issues)
 - Plain visible text such as ` — last done: ` inside a value can still imitate part of the banner line
   (accepted, #43), and the look-alike bar list is not exhaustive (#51).
-- `harness-config` passes some invisible characters through raw in error text and doctor lines (soft hyphen,
-  U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters); the banner, `harness-config` and
-  `harness-docs-only` keep three copies of the character class and two escape formats (#48).
+- `harness-config` passes some characters the banner strips through raw in error text and doctor lines (soft
+  hyphen, U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters, private-use and unassigned code
+  points); the banner, `harness-config` and `harness-docs-only` keep three copies of the character class and two
+  escape formats (#48). `harness-is-risk-path` keeps printing a missing list path as `printf %q` octal
+  (maintainer decision, #41).
 - `harness-docs-only`'s risk message prints a matched path that holds a newline cut at the newline (escaped;
   the decision is unaffected), because `harness-is-risk-path` prints one match per line (#53).
 
