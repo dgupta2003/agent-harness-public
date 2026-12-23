@@ -1,8 +1,8 @@
 # Changelog
 
 ## 0.8.0 — 2026-12-23
-Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive strict steering, stricter
-`scenarioTests`, literal matcher output and escaped `harness-docs-only` messages.
+Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insensitive strict steering, stricter
+`scenarioTests`, literal matcher output), and escaped `harness-docs-only` messages.
 
 **Breaking: an empty `scenarioTests` pattern is invalid.**
 - `harness-config`: `scenarioTests[N].pattern: ""` makes the config invalid (exit 2,
@@ -10,15 +10,16 @@ Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive s
   `harness-scenario-check` reads the config the same way, so it fails closed too. (#40, #47)
 
 **Fixes**
-- Session banner: the strip class is now all of `\p{C}` (adds private use, unassigned and noncharacters, lone
-  surrogates) plus default-ignorables and U+2028/U+2029. Common vertical-bar look-alikes (fullwidth `｜`,
-  box-drawing verticals, `∣`, the dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs
+- Session banner: the strip class is now all of `\p{C}` (adds private use, unassigned and noncharacters) plus
+  default-ignorables and U+2028/U+2029. A lone surrogate never reaches it: it arrives as U+FFFD and shows, as
+  before. Common vertical-bar look-alikes (fullwidth `｜`, light and heavy box-drawing verticals, `∣`, the dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs
   keeps 5 columns: the extra columns are joined back into the title with spaces. (#39, #43, #50)
 - `guard-write`: the strict-only check matches include globs in any letter case, like `harness-is-risk-path`, so
   a miscased path to a strict-only pattern gets the strict note, not the risk note. The `# @strict-paths` marker
   and `harness-is-risk-path`'s `!` excludes stay exact-case. (#36, #46)
-- `harness-is-risk-path` prints matches with `printf '%s\n'`, not `echo`, so a path with a backslash or named
-  `-n` prints literally in bash POSIX mode too. Exit codes are unchanged. (#42, #47)
+- `harness-is-risk-path` prints matches with `printf '%s\n'`, not `echo`, so a matched path prints literally in
+  every bash mode: one named `-n` or `-e` was swallowed in normal mode, and a backslash was interpreted in POSIX
+  mode. Exit codes are unchanged. (#42, #47)
 - `harness-docs-only` escapes the paths and refs it prints (`not docs-only: …`, the odd-mode and risk-list
   messages, `cannot diff <base>..<head>`): the banner's character class plus the backslash, as `\\`, `\xNN`
   (up to U+00FF) or `\u{…}`. Exit codes and the docs-only decision are unchanged. (#49, #52)
@@ -41,9 +42,9 @@ Fixes from the 0.7.0 known limitations: a wider banner strip, case-insensitive s
   (accepted, #43), and the look-alike bar list is not exhaustive (#51).
 - `harness-config` passes some characters the banner strips through raw in error text and doctor lines (soft
   hyphen, U+2065, U+206A–F, variation selectors, U+FFF9–B, tag characters, private-use and unassigned code
-  points); the banner, `harness-config` and `harness-docs-only` keep three copies of the character class and two
-  escape formats (#48). `harness-is-risk-path` keeps printing a missing list path as `printf %q` octal
-  (maintainer decision, #41).
+  points, among others): its list is narrower than the class the banner and `harness-docs-only` each copy, and
+  the three tools print three escape formats (#48). `harness-is-risk-path` keeps printing a missing list path
+  shell-escaped (`printf %q`) (maintainer decision, #41).
 - `harness-docs-only`'s risk message prints a matched path that holds a newline cut at the newline (escaped;
   the decision is unaffected), because `harness-is-risk-path` prints one match per line (#53).
 
