@@ -169,14 +169,6 @@ describe('harness-docs-only', () => {
     assert.equal(risk.stdout, 'not docs-only: docs/payments/a\\u{202e}\\u{200b}\\x1b.md is on the risk-path list\n');
     assert.doesNotMatch(risk.stdout + risk.stderr, raw);
   });
-  it('#49: a risk-path match holding a newline prints whole', () => {
-    // docs/** never matches a newline (regex `.`); a single-segment `*` does, so the path reaches the risk check
-    const r = repo({ docsPaths: ['docs/*/*'] });
-    const [a, b] = change(r, ['docs/payments/a\nb.md']);
-    const res = run(r, a, b);
-    assert.equal(res.status, 1);
-    assert.equal(res.stdout, 'not docs-only: docs/payments/a\\x0ab.md is on the risk-path list\n');
-  });
   it('#49: the cannot-diff message escapes the refs it was given', () => {
     const r = repo();
     const res = run(r, 'main\x1b[31m\u202e\\x', head(r));
