@@ -151,5 +151,30 @@ describe('harness-docs-only', () => {
     git(off, 'init', '-q');
     assert.equal(spawnSync(TOOL, ['HEAD', 'HEAD'], { cwd: off, env: { ...process.env, CLAUDE_PROJECT_DIR: '' } }).status, 2);
   });
+  it('#49: the not-docs-only path is escaped (no raw ESC, zero-width or bidi characters reach the terminal)', () => {
+    const raw = /[\x1b\u200b\u202e]/;
+    const r = repo();
+    const [a, b] = change(r, ['src/a\x1b[31m\u200b\u202ex\\y.ts']);
+    const res = run(r, a, b);
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, 'not docs-only: src/a\\x1b[31m\\u{200b}\\u{202e}x\\\\y.ts\n');
+    assert.doesNotMatch(res.stdout + res.stderr, raw);
+  });
+  it('#49: the risk message escapes the path harness-is-risk-path printed', () => {
+    const raw = /[\x1b\u200b\u202e]/;
+    const r = repo();
+    const [c, d] = change(r, ['docs/payments/a\u202e\u200b\x1b.md']);
+    const risk = run(r, c, d);
+    assert.equal(risk.status, 1);
+    assert.equal(risk.stdout, 'not docs-only: docs/payments/a\\u{202e}\\u{200b}\\x1b.md is on the risk-path list\n');
+    assert.doesNotMatch(risk.stdout + risk.stderr, raw);
+  });
+  it('#49: the cannot-diff message escapes the refs it was given', () => {
+    const r = repo();
+    const res = run(r, 'main\x1b[31m\u202e\\x', head(r));
+    assert.equal(res.status, 2);
+    assert.equal(res.stderr, `harness-docs-only: cannot diff main\\x1b[31m\\u{202e}\\\\x..${head(r)}\n`);
+    assert.doesNotMatch(res.stdout + res.stderr, /[\x1b\u202e]/);
+  });
   it('--self-check passes', () => assert.equal(spawnSync(TOOL, ['--self-check']).status, 0));
 });

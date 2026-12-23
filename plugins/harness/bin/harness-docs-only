@@ -5,6 +5,7 @@
 //
 //   harness-docs-only <base> <head>   exit 0 docs-only, 1 not (prints the first non-docs path), 2 error
 //   harness-docs-only --self-check
+// Printed paths and refs are escaped (control, bidi and invisible characters as \xNN / \u{…}).
 //
 // Docs paths: config `docsPaths` (default specs/**, docs/**, root *.md) plus the context log; a docs
 // path must also be a plain non-executable file with a document/image extension (DOC_EXT)
@@ -31,6 +32,15 @@ const DOC_EXT = /\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|webp)$/i;
 // Only regular, non-executable files (or adds/deletes of them): no symlinks, submodules or mode changes.
 const PLAIN_MODES = new Set(['100644', '000000']);
 export const DEFAULT_DOCS = ['specs/**', 'docs/**', '*.md'];
+
+// Printed paths are repo-controlled file names (#49): control, bidi and invisible characters never reach
+// the terminal raw. The class is copied from the session banner's HARNESS_STRIP, plus the backslash so the
+// escape stays unambiguous; #48 plans one class shared by the banner, harness-config and this file.
+export const escapePath = (s) => s.replace(/[\\\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu, (ch) => {
+  const n = ch.codePointAt(0);
+  if (ch === '\\') return '\\\\';
+  return n <= 0xff ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u{${n.toString(16)}}`;
+});
 
 // Glob to RegExp: `**/` any number of directories (including none), `**` anything, `*` and `?` within
 // one path segment. Everything else literal.
@@ -92,6 +102,7 @@ function selfCheck() {
   ok(!isDocsPath('src/prompts/a.md', D) && !isDocsPath('lib/README.md', D) && isDocsPath('README.md', D), 'only root .md by default');
   ok(!isDocsPath('docs/rules.md', D, '', importsOf('see @docs/rules.md')), '@-imported files are instructions');
   ok(!isDocsPath('docs/.vitepress/config.md', D) && !isDocsPath('.cursor/r.md', D), 'dot-directories never docs');
+  ok(escapePath('a\x1b\u200b\u202e\\\u{e0001}\u00e9.md') === 'a\\x1b\\u{200b}\\u{202e}\\\\\\u{e0001}\u00e9.md', 'escaped paths');
   const raw = parseRaw(':100644 120000 a b T\0docs/l.md\0:000000 100644 0 c A\0docs/\u00e9.md\0');
   ok(raw.length === 2 && raw[0].newMode === '120000' && raw[1].path === 'docs/\u00e9.md', 'raw -z parsing');
   console.log('harness-docs-only self-check ok');
@@ -122,20 +133,20 @@ function main([base, head]) {
         } catch {} // file absent at that commit
       }
   } catch {
-    console.error(`harness-docs-only: cannot diff ${base}..${head}`);
+    console.error(`harness-docs-only: cannot diff ${escapePath(base)}..${escapePath(head)}`);
     process.exit(2);
   }
   if (!entries.length) process.exit(0);
   const odd = entries.find((e) => !PLAIN_MODES.has(e.oldMode) || !PLAIN_MODES.has(e.newMode));
   if (odd) {
-    console.log(`not docs-only: ${odd.path} (mode ${odd.oldMode} -> ${odd.newMode}: not a plain file)`);
+    console.log(`not docs-only: ${escapePath(odd.path)} (mode ${odd.oldMode} -> ${odd.newMode}: not a plain file)`);
     process.exit(1);
   }
   const files = entries.map((e) => e.path);
   const docs = Array.isArray(cfg.config.docsPaths) ? cfg.config.docsPaths : DEFAULT_DOCS;
   const notDocs = files.find((f) => !isDocsPath(f, docs, cfg.config.contextSource, imported));
   if (notDocs) {
-    console.log(`not docs-only: ${notDocs}`);
+    console.log(`not docs-only: ${escapePath(notDocs)}`);
     process.exit(1);
   }
   const risk = spawnSync(join(HERE, 'harness-is-risk-path'), files, {
@@ -144,7 +155,7 @@ function main([base, head]) {
     env: { ...process.env, CLAUDE_PROJECT_DIR: root },
   });
   if (risk.status === 0) {
-    console.log(`not docs-only: ${risk.stdout.split('\n')[0]} is on the risk-path list`);
+    console.log(`not docs-only: ${escapePath(risk.stdout.split('\n')[0])} is on the risk-path list`);
     process.exit(1);
   }
   if (risk.status !== 1) {
