@@ -12,8 +12,9 @@ Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insens
 **Fixes**
 - Session banner: the strip class is now all of `\p{C}` (adds private use, unassigned and noncharacters) plus
   default-ignorables and U+2028/U+2029. A lone surrogate never reaches it: it arrives as U+FFFD and shows, as
-  before. Common vertical-bar look-alikes (fullwidth `｜`, light and heavy box-drawing verticals, `∣`, the dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs
-  keeps 5 columns: the extra columns are joined back into the title with spaces. (#39, #43, #50)
+  before. Common vertical-bar look-alikes (fullwidth `｜`, light and heavy box-drawing verticals, `∣`, the
+  dental click, …) show as `¦`, like `|`. A blocker row whose title holds tabs keeps 5 columns: the extra
+  columns are joined back into the title with spaces. (#39, #43, #50)
 - `guard-write`: the strict-only check matches include globs in any letter case, like `harness-is-risk-path`, so
   a miscased path to a strict-only pattern gets the strict note, not the risk note. The `# @strict-paths` marker
   and `harness-is-risk-path`'s `!` excludes stay exact-case. (#36, #46)
