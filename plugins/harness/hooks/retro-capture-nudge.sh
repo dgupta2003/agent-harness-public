@@ -32,12 +32,18 @@ SENTINEL="${TMPDIR:-/tmp}/harness-retro-${SESSION_ID:-$(printf '%s' "$CWD" | sha
 [ -f "$SENTINEL" ] && exit 0
 
 # stdin text -> Stop additionalContext JSON (json.dumps escapes quotes/newlines/backticks from config).
-# The sentinel is set only once the JSON exists, so a failed emit cannot swallow the session's nudge.
+# The text carries harness.json values and harness-config errors into model context: C0/C1 control
+# chars (bar \n, \t) are stripped and it is capped at 2000 chars. The sentinel is set only once the JSON
+# exists (a failed emit cannot swallow the nudge), and nothing prints unless the sentinel was written
+# (an unwritable TMPDIR would otherwise continue the turn on every stop).
 emit() {
   local out
-  out=$(python3 -c 'import sys,json; print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": sys.stdin.read()}}))' 2>/dev/null) || out=''
+  out=$(python3 -c 'import sys,json,re
+t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", sys.stdin.read())
+if len(t) > 2000: t = t[:2000] + "\u2026"
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": t}}))' 2>/dev/null) || out=''
   [ -n "$out" ] || return 0
-  touch "$SENTINEL" 2>/dev/null || true
+  touch "$SENTINEL" 2>/dev/null || return 0
   printf '%s\n' "$out"
 }
 
