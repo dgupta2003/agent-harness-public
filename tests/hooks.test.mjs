@@ -1354,6 +1354,26 @@ describe('retro-capture-nudge', { timeout: 30000 }, () => {
     assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
   });
 
+  it('config values reach the model without control chars and capped at 2000 chars', async () => {
+    const root = retroProject('retro-ctrl', {
+      ...cfg,
+      contextSource: 'CTX\u001b[2J\u0007' + 'x'.repeat(3000),
+    });
+    const r = await stop(root).run();
+    assert.equal(r.status, 0);
+    const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.doesNotMatch(text, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    assert.match(text, /^\[retro\]/);
+    assert.ok(text.length <= 2001, String(text.length));
+    assert.ok(text.endsWith('…'));
+  });
+
+  it('sentinel cannot be written (TMPDIR missing) => silent, never a nudge on every stop', async () => {
+    const { run } = stop(retroProject('retro-notmp', cfg));
+    const r = await run({}, { TMPDIR: join(tmp, 'no-such-dir', 'deeper') });
+    assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+  });
+
   it('stop_hook_active => silent and no sentinel', async () => {
     const { run, sentinel } = stop(retroProject('retro-active', cfg), { stop_hook_active: true });
     const r = await run();
@@ -1435,9 +1455,14 @@ describe('secret-scan', { timeout: 30000 }, () => {
   it('Stripe sk_live_ / rk_live_ keys warn, masked', async () => {
     warned(await scan(`use ${STRIPE} for prod`), STRIPE);
     warned(await scan(`key=${RESTRICTED}`), RESTRICTED);
+    warned(await scan(STRIPE), STRIPE);
+    const r = await scan(`(${STRIPE})`);
+    warned(r, STRIPE);
+    assert.match(r.stdout, /starts `sk_live_FA…`/);
   });
   it('prose about sk_live_ keys does not warn', async () => {
     quiet(await scan('rotate the sk_live_ keys and the rk_live_ ones too'));
+    quiet(await scan('flag ' + 'disk_' + 'live_' + 'Q'.repeat(24) + ' and ' + 'task_' + 'live_' + '0'.repeat(24)));
   });
   it('Azure storage AccountKey / connection string warns, masked', async () => {
     warned(await scan(AZ_CONN), AZ_KEY);
