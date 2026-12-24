@@ -124,3 +124,9 @@ test('code review: step 3 drops out-of-Scope improvements consistently with find
   assert.match(s3, /non-polish out-of-Scope improvements are dropped here/);
   assert.match(s3, /`breaks:` for a pre-existing defect inside Scope on a changed line/);
 });
+
+test('fanout skill: Lanes no longer says Agent worktree isolation bases on HEAD, still names harness-lane', () => {
+  const lanes = between(read('skills/fanout/SKILL.md'), '## 2. Lanes', '## 3');
+  assert.doesNotMatch(lanes, /bases on HEAD/);
+  assert.match(lanes, /harness-lane/);
+});
