@@ -60,8 +60,14 @@ test('examples settings.hardened.json turns the sandbox on and fails closed', ()
 test('README Hardening says how to apply the hardened profile and the .env* platform limit', () => {
   const readme = readFileSync(join(root, 'README.md'), 'utf8').replace(/\s+/g, ' ');
   const h = readme.slice(readme.indexOf('## Hardening'), readme.indexOf('## Layout'));
-  assert.match(h, /--settings \.claude\/settings\.hardened\.json/);
+  // Copy over settings.json: a `--settings <file>` source anchors `/path` rules at the file's own directory,
+  // so the profile's Edit denies would protect `.claude/.claude/...` instead.
+  assert.match(h, /copy it over `\.claude\/settings\.json`/);
+  assert.match(h, /--settings[^.]*directory/);
+  assert.doesNotMatch(h, /start with `claude --settings/);
   assert.match(h, /`\.env\*`[^.]*macOS/);
+  assert.match(h, /allowedDomains/);
   const ex = readFileSync(join(root, 'examples/README.md'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(ex, /--settings \.claude\/settings\.hardened\.json/);
+  assert.match(ex, /copy it over `settings\.json`/);
+  assert.doesNotMatch(ex, /claude --settings/);
 });
