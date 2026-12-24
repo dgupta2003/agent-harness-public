@@ -15,6 +15,8 @@ const EDIT_DENIES = [
   'Edit(/.claude/rules/steer-risk.md)',
   'Edit(/.claude/rules/steer-strict.md)',
   'Edit(/.githooks/**)',
+  // the SessionStart tripwire hook runs scripts/harness/ outside any sandbox
+  'Edit(/scripts/harness/**)',
 ];
 
 const audit = (profile) => {
@@ -49,6 +51,6 @@ test('examples settings.hardened.json turns the sandbox on and fails closed', ()
   assert.equal(sandbox.allowUnsandboxedCommands, false);
   assert.equal(sandbox.failIfUnavailable, true);
   for (const p of ['.claude/harness.json', '.claude/risk-paths', '.claude/rules/steer-risk.md',
-    '.claude/rules/steer-strict.md', '.githooks/**', '.env'])
+    '.claude/rules/steer-strict.md', '.githooks/**', '.env', 'scripts/harness/**'])
     assert.ok(sandbox.filesystem.denyWrite.includes(p), p);
 });
