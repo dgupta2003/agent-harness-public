@@ -11,13 +11,15 @@
 # Steering, not gating, on the risk paths: active phases edit those files constantly and a
 # blocking hook there would be disabled within a day.
 # Config: absent => off (exit 0); invalid => every write blocked (exit 2) until it is fixed. With config present,
-# a payload it cannot read (no python3, bad JSON, wrong shape) is blocked too (fails closed).
+# a payload it cannot read (no python3, bad JSON, wrong shape) or that names two different paths is blocked too
+# (fails closed). A path with a control character is blocked whatever the config.
 set -uo pipefail
 
 payload=$(cat)
 
-# A payload guard-write cannot read (no python3, bad JSON, wrong shape) prints `BAD <why>`; it blocks
-# below, after the config read, so a project without the harness is never blocked. python3 -I: a json.py
+# A payload guard-write cannot read (no python3, bad JSON, wrong shape) or that names two different paths
+# prints `BAD <why>`; only those wait for the config read before blocking, so a project without the harness
+# is never blocked by them. CTRL (a control character) blocks before the config read. python3 -I: a json.py
 # (or os.py) an agent writes into the project cannot shadow the stdlib (security review).
 if ! command -v python3 >/dev/null 2>&1; then
   file_path="BAD python3 not found; guard-write needs it to read the tool payload. Install python3, or ask the user to make this edit by hand."
@@ -34,7 +36,7 @@ if not isinstance(ti, dict): print("BAD tool_input is not an object."); sys.exit
 if any(k in ti and not isinstance(ti[k], (str, type(None))) for k in ("file_path", "notebook_path")):
     print("BAD the file path is not a string."); sys.exit(0)
 # Two different paths: a benign file_path must not shadow a blocked notebook_path (security review).
-if ti.get("file_path") and ti.get("notebook_path") and ti.get("file_path") != ti.get("notebook_path"): print("TWO"); sys.exit(0)
+if ti.get("file_path") and ti.get("notebook_path") and ti.get("file_path") != ti.get("notebook_path"): print("BAD the payload names two different paths (file_path and notebook_path). Ask the user to make this edit by hand."); sys.exit(0)
 p = ti.get("file_path") or ti.get("notebook_path") or ""
 # Two forms (security review): the lexical path (`docs/../secrets/x` normalised, symlinks kept) and the
 # realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
@@ -47,10 +49,6 @@ fi
 
 if [ "$file_path" = CTRL ]; then
   echo "BLOCKED by guard-write: the file path contains a control character. Ask the user to write this file by hand." >&2
-  exit 2
-fi
-if [ "$file_path" = TWO ]; then
-  echo "BLOCKED by guard-write: the payload names two different paths (file_path and notebook_path). Ask the user to make this edit by hand." >&2
   exit 2
 fi
 
