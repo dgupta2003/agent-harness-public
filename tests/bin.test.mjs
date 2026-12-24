@@ -690,3 +690,50 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     assert.match(r.stdout, /^warn {2}plugin: no manifest version at .*; cannot check minVersion$/m);
   });
 });
+
+describe('one escape class and format (#48) and NUL output (#53)', () => {
+  const ROOT = join(BIN, '..', '..', '..');
+  test('harness-config escapes every category the banner strips, as \\xNN / \\u{…} (#48)', () => {
+    // soft hyphen (Cf), U+2065 (Cn), U+206A (Cf), a variation selector (Mn, default-ignorable), U+FFF9 (Cf),
+    // a tag character (astral Cf), private use (Co), plus a lone surrogate (Cs)
+    const odd = '\u00ad\u2065\u206a\ufe00\ufff9\u{e0041}\ue000\ud800';
+    const dir = project({ config: { prefix: `p${odd}q`, trunk: 't' } });
+    put(dir, '.claude/risk-paths', 'src/*\n');
+    let r = run('harness-config', ['doctor'], dir);
+    assert.ok(r.stdout.includes('prefix p\\xad\\u{2065}\\u{206a}\\u{fe00}\\u{fff9}\\u{e0041}\\u{e000}\\u{d800}q, '), r.stdout);
+    writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 't', [`k${odd}`]: 1 }));
+    r = run('harness-config', ['get', 'trunk'], dir);
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes('unknown key k\\xad\\u{2065}\\u{206a}\\u{fe00}\\u{fff9}\\u{e0041}\\u{e000}\\u{d800}'), r.stderr);
+    for (const out of [r.stdout, r.stderr]) assert.doesNotMatch(out, /[\p{C}\p{Default_Ignorable_Code_Point}]/u);
+  });
+
+  test("the canonical class is the banner's HARNESS_STRIP, and it lives in one bin file (#48)", async () => {
+    const banner = readFileSync(join(ROOT, 'plugins', 'harness', 'hooks', 'session-banner.sh'), 'utf8');
+    const strip = banner.match(/^export HARNESS_STRIP='([^']*)'$/m)[1];
+    const { STRIP_CLASS } = await import(join(BIN, 'harness-config'));
+    assert.equal(STRIP_CLASS, strip, 'harness-config and the session banner disagree on the strip class');
+    const copies = readdirSync(BIN).filter((f) => readFileSync(join(BIN, f), 'utf8').includes('Default_Ignorable_Code_Point'));
+    assert.deepEqual(copies, ['harness-config'], 'no bin tool keeps its own copy of the class');
+  });
+
+  test('is-risk-path -z -- prints matches NUL-terminated; default output and exit codes unchanged (#53)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/pay/*\n');
+    let r = run('harness-is-risk-path', ['-z', '--', 'src/pay/a\nb.ts', 'x.md', 'src/pay/c.ts'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/a\nb.ts\0src/pay/c.ts\0');
+    r = run('harness-is-risk-path', ['-z', '--', 'x.md'], dir);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    r = run('harness-is-risk-path', ['src/pay/a\nb.ts', 'src/pay/c.ts'], dir);
+    assert.equal(r.stdout, 'src/pay/a\nb.ts\nsrc/pay/c.ts\n', 'default output unchanged');
+    // A changed file named -z (no -- after it) is still a path, so no file name can switch a default caller.
+    put(dir, '.claude/risk-paths', '*\n');
+    r = run('harness-is-risk-path', ['-z'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '-z\n');
+    r = run('harness-is-risk-path', ['-z', 'a'], dir);
+    assert.equal(r.stdout, '-z\na\n');
+  });
+});
