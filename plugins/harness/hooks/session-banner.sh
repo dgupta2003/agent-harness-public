@@ -17,9 +17,11 @@ here="$(cd "$(dirname "$0")" && pwd)"; bin="$here/../bin"
 # at 80 characters (500 for the config error) marked with …. One class, one place, every field.
 # #43: the vertical-bar look-alikes in the class next to | (box drawing, fullwidth, dental click, ...) become
 # ¦ too. Not exhaustive: plain visible text such as "l" or "I" is accepted (maintainer, #43).
+# #51 adds bracket/brace/integral extension pieces, the dandas, the vertical dash forms, the fullwidth broken
+# bar, musical barlines and double bars such as ‖ ║ (each shown as one ¦).
 export HARNESS_STRIP='[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]'
 clean_js='const clean = (s, max = 80) => { const c = [...s.replace(new RegExp(process.env.HARNESS_STRIP, "gu"), "")
-  .replace(/[|\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01]/g,
+  .replace(/[|\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01\u239C\u239F\u23A2\u23A5\u23AA\u23AE\u0964\uFE31\uFE32\uFE33\uFFE4\u257D\u257F\u2016\u2225\u2551\u01C1\u0965\u{1D100}\u{1D101}]/gu,
     "\u00a6").trim()]; return c.length > max ? c.slice(0, max - 1).join("") + "\u2026" : c.join(""); };'
 cfg=$("$bin/harness-config" sh name repo mergeGate.enabled trunk staleWatch contextSource contextDir backlog.blockerLabel minVersion banner.status.heading 2>&1)
 case $? in
