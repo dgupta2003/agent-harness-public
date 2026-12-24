@@ -1,0 +1,175 @@
+// PreToolUse gates fail CLOSED when the hook itself fails (hangs past its timeout, crashes), and
+// NotebookEdit goes through the same write guard and context regeneration as Edit/Write.
+// Claude Code's rule, modelled by verdict(): exit 2 blocks, exit 0 allows, and any other exit, a signal
+// or a timeout counts as a block only when the entry sets "onFailure": "block" (sync hooks only).
+// Run: node --test tests/hooks-fail-closed.test.mjs
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const TESTS = dirname(fileURLToPath(import.meta.url));
+const PLUGIN = join(TESTS, '..', 'plugins', 'harness');
+const HOOK = (n) => join(PLUGIN, 'hooks', n);
+const HOOKS = JSON.parse(readFileSync(join(PLUGIN, 'hooks', 'hooks.json'), 'utf8')).hooks;
+const MANIFEST = JSON.parse(readFileSync(join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
+const entryFor = (event, script) => HOOKS[event].find((e) => e.hooks.some((h) => h.command.includes(script)));
+const hookFor = (event, script) => entryFor(event, script).hooks.find((h) => h.command.includes(script));
+
+const verdict = (hook, run) => {
+  if (!run.timedOut && run.signal == null && run.status === 2) return 'block';
+  if (!run.timedOut && run.signal == null && run.status === 0) return 'allow';
+  return hook.onFailure === 'block' ? 'block' : 'allow';
+};
+
+let tmp = '';
+let ROOT = '';
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+before(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'harness-fail-closed-'));
+  ROOT = join(tmp, 'proj');
+  mkdirSync(join(ROOT, '.claude'), { recursive: true });
+  writeFileSync(
+    join(ROOT, '.claude', 'harness.json'),
+    JSON.stringify({
+      prefix: 'acme',
+      trunk: 'main',
+      repo: 'o/fixture',
+      mergeGate: { enabled: true },
+      riskPaths: '.claude/money-paths',
+      guardWrite: { steer: { risk: '.claude/steer-risk.md' } },
+    })
+  );
+  copyFileSync(join(TESTS, 'fixtures', 'risk-paths'), join(ROOT, '.claude', 'money-paths'));
+  writeFileSync(join(ROOT, '.claude', 'steer-risk.md'), 'RISK NOTE\n');
+  spawnSync('git', ['init', '-q'], { cwd: ROOT });
+  // A gh that never answers (network hang): records the pid of its sleep so the test can prove cleanup.
+  mkdirSync(join(tmp, 'bin'));
+  writeFileSync(join(tmp, 'bin', 'gh'), `#!/usr/bin/env bash\necho $$ >> "${join(tmp, 'gh.pids')}"\nexec sleep 1000\n`);
+  chmodSync(join(tmp, 'bin', 'gh'), 0o755);
+});
+after(() => {
+  if (existsSync(join(tmp, 'gh.pids')))
+    for (const pid of readFileSync(join(tmp, 'gh.pids'), 'utf8').split('\n').filter(Boolean).map(Number))
+      if (alive(pid)) process.kill(pid, 'SIGKILL');
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('PreToolUse gates fail closed', () => {
+  it('both PreToolUse entries are sync and set onFailure block', () => {
+    for (const script of ['guard-write.sh', 'merge-gate.sh']) {
+      const h = hookFor('PreToolUse', script);
+      assert.equal(h.onFailure, 'block', `${script}: onFailure`);
+      assert.ok(!h.async && !h.asyncRewake, `${script}: async hooks ignore onFailure`);
+    }
+  });
+
+  it('merge-gate has an explicit timeout sized for its gh calls; guard-write keeps 5 s', () => {
+    const t = hookFor('PreToolUse', 'merge-gate.sh').timeout;
+    assert.equal(typeof t, 'number', 'merge-gate timeout');
+    assert.ok(t >= 10 && t <= 120, `merge-gate timeout ${t}`);
+    assert.equal(hookFor('PreToolUse', 'guard-write.sh').timeout, 5);
+  });
+
+  it('merge-gate on a hanging gh times out and the merge is blocked', async () => {
+    const hook = hookFor('PreToolUse', 'merge-gate.sh');
+    const c = spawn('bash', [HOOK('merge-gate.sh')], {
+      cwd: ROOT,
+      detached: true, // own process group: the kill below reaches the fake gh's sleep, not only bash
+      env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT, PATH: `${join(tmp, 'bin')}:${process.env.PATH}` },
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    c.stdin.on('error', () => {});
+    c.stdin.end(JSON.stringify({ cwd: ROOT, tool_input: { command: 'gh pr merge 5' } }));
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      process.kill(-c.pid, 'SIGKILL');
+    }, 2000);
+    const [status, signal] = await new Promise((r) => c.on('close', (s, sig) => r([s, sig])));
+    clearTimeout(timer);
+    assert.ok(timedOut, `merge-gate returned (${status}) instead of hanging on gh`);
+    assert.equal(verdict(hook, { status, signal, timedOut }), 'block');
+    const pids = readFileSync(join(tmp, 'gh.pids'), 'utf8').split('\n').filter(Boolean).map(Number);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(pids.filter(alive), [], 'no leaked gh/sleep process');
+  });
+
+  it('a crashing PreToolUse hook (missing plugin root, exit 127) blocks', () => {
+    for (const entry of HOOKS.PreToolUse)
+      for (const hook of entry.hooks) {
+        const r = spawnSync('bash', ['-c', hook.command], {
+          cwd: ROOT,
+          env: { ...process.env, CLAUDE_PLUGIN_ROOT: join(tmp, 'no-such-plugin') },
+          input: JSON.stringify({ tool_input: { file_path: join(ROOT, 'x.ts'), command: 'gh pr merge 5' } }),
+          encoding: 'utf8',
+        });
+        assert.equal(r.status, 127, `${hook.command}: ${r.stderr}`);
+        assert.equal(verdict(hook, { status: r.status, signal: r.signal, timedOut: false }), 'block', hook.command);
+      }
+  });
+});
+
+describe('NotebookEdit coverage', () => {
+  const guard = (input) =>
+    spawnSync('bash', [HOOK('guard-write.sh')], {
+      cwd: ROOT,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT },
+      input: JSON.stringify(input),
+      encoding: 'utf8',
+    });
+
+  it('NotebookEdit to .claude/harness.json is blocked', () => {
+    const r = guard({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(ROOT, '.claude', 'harness.json') } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /BLOCKED: \.claude\/harness\.json/);
+  });
+
+  it('NotebookEdit on a risk path gets the steer note, like file_path', () => {
+    const r = guard({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(ROOT, 'src', 'lib', 'payments', 'x.ipynb') } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, 'RISK NOTE');
+  });
+
+  it('guard-write and regen-context matchers list Edit, Write and NotebookEdit (exact names, no MultiEdit)', () => {
+    for (const [event, script] of [['PreToolUse', 'guard-write.sh'], ['PostToolUse', 'regen-context.sh']]) {
+      const m = entryFor(event, script).matcher;
+      assert.match(m, /^[A-Za-z0-9_|]+$/, `${script}: exact-name list, not a regex`);
+      assert.deepEqual(m.split('|').sort(), ['Edit', 'NotebookEdit', 'Write'], `${script}: ${m}`);
+    }
+  });
+
+  it('regen-context regenerates on a NotebookEdit of the context log', () => {
+    const d = join(tmp, 'ctx');
+    mkdirSync(join(d, '.claude'), { recursive: true });
+    writeFileSync(join(d, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 'main' }));
+    writeFileSync(join(d, '.context.md'), '# L\n## Phase 1 — a\nx\n');
+    spawnSync('git', ['init', '-q'], { cwd: d });
+    const r = spawnSync('bash', [HOOK('regen-context.sh')], {
+      cwd: d,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: d },
+      input: JSON.stringify({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(d, '.context.md') } }),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Regenerated/);
+    assert.ok(existsSync(join(d, '.claude', 'context', 'INDEX.md')));
+  });
+});
+
+describe('plugin.json', () => {
+  it('declares the Claude Code floor that honours onFailure', () => {
+    assert.equal(MANIFEST.engines?.['claude-code'], '>=2.1.295');
+  });
+});
