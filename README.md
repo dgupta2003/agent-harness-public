@@ -2,7 +2,7 @@
 
 A Claude Code plugin that runs feature work through a gated multi-agent pipeline: a developer agent on its
 own branch, PR + parallel code review, security review on risk paths, QA, ops, then docs. Hooks keep agents
-off protected files, block merges that skipped a stage, scan for secrets and track token cost.
+off protected files, block merges that skipped a stage, warn on secrets in typed prompts and track token cost.
 
 The plugin is mechanism only. Each project keeps its own policy: `.claude/harness.json`, a risk-path list and
 `.claude/rules/*.md` checklists. With no `harness.json` the plugin stays silent in that repo.
