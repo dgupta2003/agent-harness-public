@@ -34,21 +34,28 @@ run in a container or VM.
 
 - **Deny rules** (both example settings files): force-push, `rm -rf`, `.env` reads, and Edit on
   `.claude/harness.json`, the risk list, the steer files, `.githooks/` and `scripts/harness/` (the committed
-  tripwire hook runs it at session start, outside any sandbox). In permission rules `/path` anchors to the
-  project root and `./path` to the current directory. guard-write blocks the same files in-session; the deny
-  rules are a second layer that holds even if the plugin is disabled. Pin the marketplace `ref` to a tag, or
-  to a full commit SHA, which cannot move.
+  tripwire hook runs it at session start, outside any sandbox). In permission rules `/path` anchors at the
+  settings source (the project root for `.claude/settings.json`, `~/.claude` for user settings, the file's own
+  directory for `--settings <file>`) and `./path` at the current directory ([where a pattern
+  anchors](https://code.claude.com/docs/en/permissions.md#where-a-pattern-anchors)). guard-write blocks the same
+  files in-session; the deny rules are a second layer that holds even if the plugin is disabled. Pin the
+  marketplace `ref` to a tag, or to a full commit SHA, which cannot move.
 - **Sandbox profile** [`examples/.claude/settings.hardened.json`](examples/.claude/settings.hardened.json).
-  Claude Code does not read that file by name: copy it over `.claude/settings.json`, or start with
-  `claude --settings .claude/settings.hardened.json`. `sandbox.enabled` turns the sandbox on;
-  `allowUnsandboxedCommands: false` stops Claude rerunning a blocked command outside it
-  (`dangerouslyDisableSandbox` is ignored); `failIfUnavailable: true` exits at startup instead of running
-  unsandboxed. `denyWrite` lists only `harness.json`, the risk list, the steer files, `.githooks/`, `.env`,
-  `.env*` and `scripts/harness/`. `.env*` covers every env file on macOS only: on Linux and WSL2 sandbox write
-  paths take no wildcard but a trailing `/**`, so name each extra env file there. Writes to `.git/config`,
-  `.git/hooks` and `.claude` settings can already fail for sandboxed commands (see `/sandbox` > Config >
-  Writes denied); denying all of `.git` would break commits. Edit deny rules feed the sandbox's `denyWrite`
-  too. Sandbox paths differ from permission rules: bare or `./` is relative to the project root. Keys:
+  Claude Code does not read that file by name: copy it over `.claude/settings.json`. Passing it with
+  `--settings` would anchor its `/path` deny rules at that file's directory, so they would miss.
+  `sandbox.enabled` turns the sandbox on; `allowUnsandboxedCommands: false` stops Claude rerunning a blocked
+  command outside it (`dangerouslyDisableSandbox` is ignored); `failIfUnavailable: true` exits at startup
+  instead of running unsandboxed. `denyWrite` lists only `harness.json`, the risk list, the steer files,
+  `.githooks/`, `.env`, `.env*` and `scripts/harness/`. `.env*` covers every env file on macOS only: on Linux
+  and WSL2 sandbox write paths take no wildcard but a trailing `/**`, so name each extra env file there. Writes
+  to `.git/config`, `.git/hooks` and `.claude` settings can already fail for sandboxed commands (see `/sandbox`
+  > Config > Writes denied); denying all of `.git` would break commits, and a sandboxed command can still plant
+  files elsewhere in `.git` that git later runs outside the sandbox ([git
+  data](https://code.claude.com/docs/en/sandbox-reference.md#git-data-written-inside-the-sandbox)). The profile
+  pre-allows no network domains, so `git push` and `gh` prompt, or fail in an unattended run: add the hosts you
+  need to `sandbox.network.allowedDomains` (e.g. `github.com`, `api.github.com`). Edit deny rules feed the
+  sandbox's `denyWrite` too. Sandbox paths differ from permission rules: bare or `./` is relative to the project
+  root. Keys:
   [settings](https://code.claude.com/docs/en/settings-reference.md#where-wildcards-work-in-sandbox-paths),
   [sandbox reference](https://code.claude.com/docs/en/sandbox-reference.md).
 - **Platforms**: the sandbox runs on macOS, Linux and WSL2, not native Windows, where `failIfUnavailable: true`
