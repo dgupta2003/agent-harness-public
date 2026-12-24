@@ -39,7 +39,8 @@
       "Edit(/.claude/risk-paths)",
       "Edit(/.claude/rules/steer-risk.md)",
       "Edit(/.claude/rules/steer-strict.md)",
-      "Edit(/.githooks/**)"
+      "Edit(/.githooks/**)",
+      "Edit(/scripts/harness/**)"
     ]
   },
   "sandbox": {
@@ -53,7 +54,8 @@
         ".claude/rules/steer-risk.md",
         ".claude/rules/steer-strict.md",
         ".githooks/**",
-        ".env"
+        ".env",
+        "scripts/harness/**"
       ]
     }
   }

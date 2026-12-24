@@ -33,7 +33,7 @@ and [Bash sandboxing isn't one either](https://code.claude.com/docs/en/sandboxin
 run in a container or VM.
 
 - **Deny rules** (both example settings files): force-push, `rm -rf`, `.env` reads, and Edit on
-  `.claude/harness.json`, the risk list, the steer files and `.githooks/`. In permission rules `/path` anchors
+  `.claude/harness.json`, the risk list, the steer files, `.githooks/` and `scripts/harness/` (the committed tripwire hook runs it at session start, outside any sandbox). In permission rules `/path` anchors
   to the project root and `./path` to the current directory. guard-write blocks the same files in-session; the
   deny rules are a second layer that holds even if the plugin is disabled. Pin the marketplace `ref` to a tag,
   or to a full commit SHA, which cannot move.
@@ -41,7 +41,7 @@ run in a container or VM.
   `sandbox.enabled` turns the sandbox on; `allowUnsandboxedCommands: false` stops Claude rerunning a blocked
   command outside it (`dangerouslyDisableSandbox` is ignored); `failIfUnavailable: true` exits at startup
   instead of running unsandboxed. `denyWrite` lists only `harness.json`, the risk list, the steer files,
-  `.githooks/` and `.env`. Writes to `.git/config`, `.git/hooks` and `.claude` settings can already fail for
+  `.githooks/`, `.env` and `scripts/harness/`. Writes to `.git/config`, `.git/hooks` and `.claude` settings can already fail for
   sandboxed commands (see `/sandbox` > Config > Writes denied); denying all of `.git` would break commits.
   Edit deny rules feed the sandbox's `denyWrite` too. Sandbox paths differ from permission rules: bare or `./`
   is relative to the project root. Keys: [settings](https://code.claude.com/docs/en/settings-reference.md),
