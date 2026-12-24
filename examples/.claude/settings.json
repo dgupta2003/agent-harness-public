@@ -1,20 +1,45 @@
 {
   "extraKnownMarketplaces": {
-    "agent-harness": { "source": { "source": "github", "repo": "dgupta2003/agent-harness-public" } }
+    "agent-harness": {
+      "source": {
+        "source": "github",
+        "repo": "dgupta2003/agent-harness-public",
+        "ref": "v0.8.0"
+      }
+    }
   },
-  "enabledPlugins": { "harness@agent-harness": true },
+  "enabledPlugins": {
+    "harness@agent-harness": true
+  },
   "hooks": {
     "SessionStart": [
       {
         "matcher": "startup|resume",
         "hooks": [
-          { "type": "command", "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/harness/harness-tripwire\"; if [ -f \"$f\" ]; then node \"$f\"; fi", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/harness/harness-tripwire\"; if [ -f \"$f\" ]; then node \"$f\"; fi",
+            "timeout": 10
+          }
         ]
       }
     ]
   },
   "permissions": {
-    "allow": ["Bash(harness-config *)", "Bash(harness-is-risk-path *)", "Bash(harness-gen-context)"],
-    "deny": ["Bash(git push --force*)", "Read(./.env*)"]
+    "allow": [
+      "Bash(harness-config *)",
+      "Bash(harness-is-risk-path *)",
+      "Bash(harness-gen-context)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(rm -rf *)",
+      "Read(./.env*)",
+      "Edit(/.claude/harness.json)",
+      "Edit(/.claude/risk-paths)",
+      "Edit(/.claude/rules/steer-risk.md)",
+      "Edit(/.claude/rules/steer-strict.md)",
+      "Edit(/.githooks/**)"
+    ]
   }
 }
