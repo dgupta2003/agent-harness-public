@@ -144,11 +144,11 @@ function main([base, head]) {
     console.log(`not docs-only: ${escapePath(notDocs)}`);
     process.exit(1);
   }
-  // -z --: NUL-terminated matches, so the first one is named whole even when it holds a newline (#53).
-  const risk = spawnSync(join(HERE, 'harness-is-risk-path'), ['-z', '--', ...files], {
+  // HARNESS_RISK_NUL: NUL-terminated matches, so the first one is named whole even when it holds a newline (#53).
+  const risk = spawnSync(join(HERE, 'harness-is-risk-path'), files, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, HARNESS_RISK_NUL: '1' },
   });
   if (risk.status === 0) {
     console.log(`not docs-only: ${escapePath(risk.stdout.split('\0')[0])} is on the risk-path list`);

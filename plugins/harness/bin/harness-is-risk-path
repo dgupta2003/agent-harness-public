@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Usage: harness-is-risk-path <path>...   (absolute or repo-relative)
-#        harness-is-risk-path -z -- <path>...   the same, each match NUL-terminated instead of newline-
-#                  terminated, so a path holding a newline reads whole (#53). Only `-z --` as the first two
-#                  arguments selects it: a lone `-z` is a path. A sorted file list (git's, as merge-gate passes)
-#                  puts a file named `--` before one named `-z`, so it never starts with `-z --`.
+#        HARNESS_RISK_NUL=1 harness-is-risk-path <path>...   the same, each match NUL-terminated instead of
+#                  newline-terminated, so a path holding a newline reads whole (#53). Selected only from the
+#                  env: every argument is a path, since one file name can split into several arguments
+#                  (merge-gate splits its list on newlines).
 #        HARNESS_RISK_LIST_FILE=<file> harness-is-risk-path   (no arguments) print the list's entries, one
 #                  per line (`!` exclusions kept); exit 0, or 2 if <file> is missing/unreadable. The one
 #                  parser (harness-config doctor counts with it). With any argument the env var is ignored.
@@ -70,7 +70,7 @@ if [ "${1:-}" = "--self-check" ]; then
   match "$t" src/pay/ok.ts >/dev/null && fail "! excludes"
   match "$t" cfg.json >/dev/null || fail "strict block entries still match"
   match "$t" README.md >/dev/null && fail "no match exits 1"
-  [ "$(term='\0' match "$t" src/pay/a | od -An -c | tr -d ' \n')" = 'src/pay/a\0' ] || fail "-z ends a match with NUL"
+  [ "$(term='\0' match "$t" src/pay/a | od -An -c | tr -d ' \n')" = 'src/pay/a\0' ] || fail "NUL mode ends a match with NUL"
   printf "a/*\nsrc/x" > "$t"
   match "$t" src/x >/dev/null || fail "last line without a newline counts"
   [ "$(HARNESS_RISK_LIST_FILE="$t" bash "$0")" = "$(printf 'a/*\nsrc/x')" ] || fail "HARNESS_RISK_LIST_FILE prints the entries"
@@ -82,8 +82,7 @@ if [ "${1:-}" = "--self-check" ]; then
   exit 0
 fi
 
-# After --self-check, so `-z -- --self-check` matches a file of that name.
-if [ "${1:-}" = "-z" ] && [ "${2:-}" = "--" ]; then term='\0'; shift 2; fi
+[ "${HARNESS_RISK_NUL:-}" = 1 ] && term='\0'
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cfg=$("$here/harness-config" sh riskPaths 2>&1) || {
   echo "harness-is-risk-path: harness config off or invalid — failing closed. ${cfg}" >&2
