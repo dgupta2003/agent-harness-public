@@ -139,3 +139,8 @@ test('code review: merge-policy line keeps gate-behaviour Scope findings (#54)',
   const s2 = between(read('skills/code-review/SKILL.md'), '2. Launch 3 parallel agents', 'The three reviewers');
   assert.match(s2, /does not cover a diff that changes how a gate, stage or process works/);
 });
+
+test('code review: reviewer c keeps gate-behaviour Scope findings (#54)', () => {
+  const c = between(read('skills/code-review/SKILL.md'), 'Reviewer c:', '3. Drop any finding');
+  assert.match(c, /a diff that changes them is still reported under finding-tags\.md's Scope rule/);
+});
