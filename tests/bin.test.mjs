@@ -462,17 +462,17 @@ describe('smoke runs', () => {
       assert.match(r.stderr, /\\x1b\[2J\\x9b/);
     });
 
-    test('bidi and line-separator characters in config strings print as \\uXXXX (#13)', () => {
+    test('bidi and line-separator characters in config strings print as \\u{…} (#13, #48)', () => {
       const dir = project({ config: { prefix: 'p\u202ex\u2028y', trunk: 't', 'k\u2066\u2029': 1 } });
       put(dir, '.claude/risk-paths', 'src/*');
       const bidi = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
       let r = doctor(dir);
       assert.doesNotMatch(r.stdout, bidi);
-      assert.match(r.stdout, /k\\u2066\\u2029/, 'unknown key name escaped in the load error doctor prints');
+      assert.match(r.stdout, /k\\u\{2066\}\\u\{2029\}/, 'unknown key name escaped in the load error doctor prints');
       writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p\u202ex\u2028y', trunk: 't' }));
       r = doctor(dir);
       assert.doesNotMatch(r.stdout, bidi);
-      assert.match(r.stdout, /prefix p\\u202ex\\u2028y/);
+      assert.match(r.stdout, /prefix p\\u\{202e\}x\\u\{2028\}y/);
     });
 
     test('gh that hangs: a timeout warning, not a hang (#13)', () => {
@@ -628,12 +628,12 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     put(dir, '.claude/risk-paths', 'src/*\n');
     let r = run('harness-config', ['doctor'], dir);
     assert.doesNotMatch(r.stdout, /[\u061c\u200b-\u200d\ufeff]/);
-    assert.match(r.stdout, /prefix p\\u061c\\u200b\\u200c\\u200d\\ufeffq, /);
+    assert.match(r.stdout, /prefix p\\u\{61c\}\\u\{200b\}\\u\{200c\}\\u\{200d\}\\u\{feff\}q, /);
     assert.match(r.stdout, /trunk a\\\\x1b\\x1b$/m, 'a literal backslash prints doubled, unlike an escape');
     writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 't', 'k\ufeff\\': 1 }));
     r = run('harness-config', ['get', 'trunk'], dir);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /unknown key k\\ufeff\\\\ /);
+    assert.match(r.stderr, /unknown key k\\u\{feff\}\\\\ /);
     const gone = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u200b\u061c\\x.txt' } });
     r = run('harness-is-risk-path', ['x'], gone);
     assert.equal(r.status, 2);
@@ -705,7 +705,7 @@ describe('one escape class and format (#48) and NUL output (#53)', () => {
     r = run('harness-config', ['get', 'trunk'], dir);
     assert.equal(r.status, 2);
     assert.ok(r.stderr.includes('unknown key k\\xad\\u{2065}\\u{206a}\\u{fe00}\\u{fff9}\\u{e0041}\\u{e000}\\u{d800}'), r.stderr);
-    for (const out of [r.stdout, r.stderr]) assert.doesNotMatch(out, /[\p{C}\p{Default_Ignorable_Code_Point}]/u);
+    for (const out of [r.stdout, r.stderr]) assert.doesNotMatch(out, /(?!\n)[\p{C}\p{Default_Ignorable_Code_Point}]/u, 'no raw character but the line ends');
   });
 
   test("the canonical class is the banner's HARNESS_STRIP, and it lives in one bin file (#48)", async () => {
@@ -735,5 +735,7 @@ describe('one escape class and format (#48) and NUL output (#53)', () => {
     assert.equal(r.stdout, '-z\n');
     r = run('harness-is-risk-path', ['-z', 'a'], dir);
     assert.equal(r.stdout, '-z\na\n');
+    r = run('harness-is-risk-path', ['-z', '--', '--self-check'], dir);
+    assert.equal(r.stdout, '--self-check\0', 'after -z --, every argument is a path');
   });
 });
