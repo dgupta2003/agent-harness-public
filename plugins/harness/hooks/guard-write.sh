@@ -17,11 +17,12 @@ set -uo pipefail
 payload=$(cat)
 
 # A payload guard-write cannot read (no python3, bad JSON, wrong shape) prints `BAD <why>`; it blocks
-# below, after the config read, so a project without the harness is never blocked.
+# below, after the config read, so a project without the harness is never blocked. python3 -I: a json.py
+# (or os.py) an agent writes into the project cannot shadow the stdlib (security review).
 if ! command -v python3 >/dev/null 2>&1; then
   file_path="BAD python3 not found; guard-write needs it to read the tool payload. Install python3, or ask the user to make this edit by hand."
 else
-file_path=$(printf '%s' "$payload" | python3 -c '
+file_path=$(printf '%s' "$payload" | python3 -I -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
@@ -39,7 +40,8 @@ p = ti.get("file_path") or ti.get("notebook_path") or ""
 # realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
 # A control character (e.g. a newline) would split the two lines below differently: refuse it.
 if any(ord(c) < 32 or ord(c) == 127 for c in p): print("CTRL"); sys.exit(0)
-if p: print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
+if not p: print("NONE"); sys.exit(0)
+print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
 ' 2>/dev/null) || file_path="BAD the payload reader (python3) failed."
 fi
 
@@ -52,7 +54,9 @@ if [ "$file_path" = TWO ]; then
   exit 2
 fi
 
-[ -z "$file_path" ] && exit 0
+# Only an explicit NONE (a payload with no path) passes; empty output means the reader failed silently.
+[ "$file_path" = NONE ] && exit 0
+[ -n "$file_path" ] || file_path="BAD the payload reader (python3) printed nothing."
 unreadable=""; case "$file_path" in "BAD "*) unreadable="${file_path#BAD }"; file_path="" ;; esac
 lexical_path=$(printf '%s\n' "$file_path" | sed -n 1p)
 file_path=$(printf '%s\n' "$file_path" | sed -n 2p)
@@ -148,7 +152,7 @@ strict_only() {
 steer() { # $1 = steer file (root-relative); missing/unset => no injection
     [ -n "$1" ] || return 0
     [ -f "$root/$1" ] || { echo "guard-write: steer file $1 (in .claude/harness.json) is missing; no invariants injected." >&2; return 0; }
-    python3 - "$root/$1" <<'PY'
+    python3 -I - "$root/$1" <<'PY'
 import json, sys
 print(json.dumps({
   "hookSpecificOutput": {

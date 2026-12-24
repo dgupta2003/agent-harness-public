@@ -8,7 +8,7 @@ set -uo pipefail
 
 payload=$(cat)
 
-file_path=$(printf '%s' "$payload" | python3 -c '
+file_path=$(printf '%s' "$payload" | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
