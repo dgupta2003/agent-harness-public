@@ -663,7 +663,7 @@ describe('session-banner', () => {
   });
   // #43 (b), #51: vertical-bar look-alikes (and double bars) must not forge the "| branch:" segment either.
   // Not exhaustive.
-  const BARS = /[\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01\u239C\u239F\u23A2\u23A5\u23AA\u23AE\u0964\uFE31\uFE32\uFE33\uFFE4\u257D\u257F\u2016\u2225\u2551\u01C1\u0965\u{1D100}\u{1D101}]/u;
+  const BARS = /[\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01\u239C\u239F\u23A2\u23A5\u23AA\u23AE\u0964\uFE31\uFE32\uFE33\uFFE4\u257D\u257F\u2016\u2225\u2551\u01C1\u0965\u2980\u{1D100}\u{1D101}]/u;
   it('last done: vertical-bar look-alikes are shown as ¦ like | (#43)', async () => {
     const status = { banner: { status: { heading: 'Status' } } };
     const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
@@ -678,7 +678,7 @@ describe('session-banner', () => {
     const status = { banner: { status: { heading: 'Status' } } };
     const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
     const bars = ['\u239C', '\u239F', '\u23A2', '\u23A5', '\u23AA', '\u23AE', '\u0964', '\uFE31', '\uFE32', '\uFE33',
-      '\uFFE4', '\u257D', '\u257F', '\u2016', '\u2225', '\u2551', '\u01C1', '\u0965', '\u{1D100}', '\u{1D101}'];
+      '\uFFE4', '\u257D', '\u257F', '\u2016', '\u2225', '\u2551', '\u01C1', '\u0965', '\u2980', '\u{1D100}', '\u{1D101}'];
     for (const [i, bar] of bars.entries()) {
       const p = bannerProject(`banner-bar51-${i}`, status, row(`x ${bar} branch: main`));
       const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
