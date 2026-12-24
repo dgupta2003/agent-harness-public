@@ -6,7 +6,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,6 +174,52 @@ describe('NotebookEdit coverage', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Regenerated/);
     assert.ok(existsSync(join(d, '.claude', 'context', 'INDEX.md')));
+  });
+});
+
+describe('guard-write fails closed when it cannot read the payload (config present only)', () => {
+  let NOPY = '';
+  let OFFROOT = '';
+  before(() => {
+    // A PATH with what guard-write and harness-config need, but no python3.
+    NOPY = join(tmp, 'nopy');
+    mkdirSync(NOPY);
+    for (const t of ['bash', 'cat', 'sed', 'grep', 'dirname', 'tr', 'env', 'node', 'git']) {
+      const where = spawnSync('bash', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim();
+      symlinkSync(where, join(NOPY, t));
+    }
+    OFFROOT = join(tmp, 'off');
+    mkdirSync(OFFROOT);
+    spawnSync('git', ['init', '-q'], { cwd: OFFROOT });
+  });
+  const run = (root, input, path) =>
+    spawnSync(join(NOPY, 'bash'), [HOOK('guard-write.sh')], {
+      cwd: root,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root, ...(path ? { PATH: path } : {}) },
+      input,
+      encoding: 'utf8',
+    });
+  const cases = [
+    ['python3 missing', () => [JSON.stringify({ tool_input: { file_path: 'README.md' } }), NOPY], /python3 not found/],
+    ['unparseable JSON', () => ['{ not json', null], /could not parse/],
+    ['tool_input not an object', () => [JSON.stringify({ tool_input: ['x'] }), null], /tool_input is not an object/],
+    ['payload not an object', () => [JSON.stringify(['x']), null], /could not parse/],
+    ['non-string path', () => [JSON.stringify({ tool_input: { file_path: ['a', 'b'] } }), null], /not a string/],
+  ];
+  for (const [name, args, msg] of cases) {
+    it(`${name}: blocks with harness.json present`, () => {
+      const r = run(ROOT, ...args());
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /^BLOCKED by guard-write: /);
+      assert.match(r.stderr, msg);
+    });
+    it(`${name}: exits 0 with no harness.json (harness off)`, () => {
+      const r = run(OFFROOT, ...args());
+      assert.equal(r.status, 0, r.stderr);
+    });
+  }
+  it('a tool_input object with no path still exits 0', () => {
+    assert.equal(run(ROOT, JSON.stringify({ tool_input: {} }), null).status, 0);
   });
 });
 
