@@ -55,6 +55,7 @@
         ".claude/rules/steer-strict.md",
         ".githooks/**",
         ".env",
+        ".env*",
         "scripts/harness/**"
       ]
     }
