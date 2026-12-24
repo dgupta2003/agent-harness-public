@@ -337,6 +337,21 @@ describe('smoke runs', () => {
     assert.equal(r.stdout, '--list\n', 'any argument means match mode, whatever the env var');
   });
 
+  test('is-risk-path: a changed file named --self-check among others is matched as a path, not a mode (#61)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', '--self-check\nsrc/pay/*\n');
+    let r = run('harness-is-risk-path', ['--self-check', 'README.md'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--self-check\n', 'matched as a path, self-check not run');
+    put(dir, '.claude/risk-paths', 'src/pay/*\n');
+    r = run('harness-is-risk-path', ['--self-check', 'README.md'], dir);
+    assert.equal(r.status, 1, 'no match is 1, whatever the self-check would say');
+    assert.equal(r.stdout, '');
+    r = run('harness-is-risk-path', ['--self-check'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'harness-is-risk-path self-check ok\n', 'alone it is still the self-check');
+  });
+
   test('is-risk-path: a missing list path from config prints escaped, still exit 2 (#13)', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u001b[2J\u202e\u2028.txt' } });
     const r = run('harness-is-risk-path', ['x'], dir);
