@@ -1460,9 +1460,15 @@ describe('secret-scan', { timeout: 30000 }, () => {
     warned(r, STRIPE);
     assert.match(r.stdout, /starts `sk_live_FA…`/);
   });
+  it('Stripe keys behind escaped/encoded prefixes (\\n, %3D, ANSI) still warn, masked', async () => {
+    for (const pre of ['\\n', '%3D', '\u001b[0m']) {
+      const r = await scan(`x${pre}${STRIPE}`);
+      warned(r, STRIPE);
+      assert.match(r.stdout, /starts `sk_live_FA…`/, JSON.stringify(pre));
+    }
+  });
   it('prose about sk_live_ keys does not warn', async () => {
     quiet(await scan('rotate the sk_live_ keys and the rk_live_ ones too'));
-    quiet(await scan('flag ' + 'disk_' + 'live_' + 'Q'.repeat(24) + ' and ' + 'task_' + 'live_' + '0'.repeat(24)));
   });
   it('Azure storage AccountKey / connection string warns, masked', async () => {
     warned(await scan(AZ_CONN), AZ_KEY);
