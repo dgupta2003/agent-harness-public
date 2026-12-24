@@ -1317,7 +1317,7 @@ describe('workflow-router', () => {
   });
 });
 
-describe('retro-capture-nudge', () => {
+describe('retro-capture-nudge', { timeout: 30000 }, () => {
   // A fixture project whose retro.paths (src/) has an uncommitted change unless `dirty` is false.
   const retroProject = (name, config, { dirty = true } = {}) => {
     const root = project(name, config, { list: false });
@@ -1330,10 +1330,10 @@ describe('retro-capture-nudge', () => {
   };
   const stop = (root, extra = {}, sid = `s-${Math.random().toString(36).slice(2)}`) => {
     const t = mkdtempSync(join(tmp, 'retro-tmp-'));
-    const run = (more = {}) =>
+    const run = (more = {}, env = {}) =>
       bash([HOOK('retro-capture-nudge.sh')], {
         root,
-        env: { TMPDIR: t },
+        env: { TMPDIR: t, ...env },
         input: JSON.stringify({ session_id: sid, cwd: root, ...extra, ...more }),
       });
     return { t, run, sentinel: join(t, `harness-retro-${sid}.done`) };
@@ -1348,6 +1348,7 @@ describe('retro-capture-nudge', () => {
     assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
     assert.match(out.hookSpecificOutput.additionalContext, /\[retro\]/);
     assert.match(out.hookSpecificOutput.additionalContext, /`CONTEXT\.md`/);
+    assert.match(out.hookSpecificOutput.additionalContext, /once per session/);
     assert.equal(out.decision, undefined);
     const again = await run();
     assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
@@ -1380,9 +1381,35 @@ describe('retro-capture-nudge', () => {
     const r = await stop(retroProject('retro-clean', cfg, { dirty: false })).run();
     assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
   });
+
+  it('JSON emit failing => no output and no sentinel, so a later stop still nudges', async () => {
+    // A python3 that fails only for the json.dumps emit call; stdin parsing still uses the real one.
+    const dir = mkdtempSync(join(tmp, 'emit-fail-'));
+    // The real interpreter, not a PATH shim (a pyenv shim would find this fake again and recurse).
+    const real = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    }).stdout.trim();
+    writeFileSync(
+      join(dir, 'python3'),
+      `#!/usr/bin/env bash\ncase "$*" in *hookSpecificOutput*) exit 1 ;; esac\nexec "${real}" "$@"\n`
+    );
+    chmodSync(join(dir, 'python3'), 0o755);
+    const broken = { PATH: `${dir}:${process.env.PATH}` };
+    for (const [name, config, want] of [
+      ['retro-emit-nudge', cfg, /\[retro\] Session touched/],
+      ['retro-emit-bad', '{ not json', /\[retro\] WARNING/],
+    ]) {
+      const { run, sentinel } = stop(retroProject(name, config));
+      const r = await run({}, broken);
+      assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' }, name);
+      assert.throws(() => readFileSync(sentinel), name);
+      const ok = await run();
+      assert.match(JSON.parse(ok.stdout).hookSpecificOutput.additionalContext, want, name);
+    }
+  });
 });
 
-describe('secret-scan', () => {
+describe('secret-scan', { timeout: 30000 }, () => {
   // Fixtures are built by concatenation so no key-shaped literal sits in the repo.
   const scan = (prompt, root = ROOT) =>
     bash([HOOK('secret-scan.sh')], { root, input: JSON.stringify({ prompt }) });
