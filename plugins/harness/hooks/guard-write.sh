@@ -22,6 +22,8 @@ try:
 except Exception:
     sys.exit(0)
 ti = d.get("tool_input", {})
+# Two different paths: a benign file_path must not shadow a blocked notebook_path (security review).
+if ti.get("file_path") and ti.get("notebook_path") and ti.get("file_path") != ti.get("notebook_path"): print("TWO"); sys.exit(0)
 p = ti.get("file_path") or ti.get("notebook_path") or ""
 # Two forms (security review): the lexical path (`docs/../secrets/x` normalised, symlinks kept) and the
 # realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
@@ -32,6 +34,10 @@ if p: print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
 
 if [ "$file_path" = CTRL ]; then
   echo "BLOCKED by guard-write: the file path contains a control character. Ask the user to write this file by hand." >&2
+  exit 2
+fi
+if [ "$file_path" = TWO ]; then
+  echo "BLOCKED by guard-write: the payload names two different paths (file_path and notebook_path). Ask the user to make this edit by hand." >&2
   exit 2
 fi
 
