@@ -223,6 +223,73 @@ describe('guard-write fails closed when it cannot read the payload (config prese
   });
 });
 
+describe('a json.py planted in the project cannot hijack the hooks\' python3 readers', () => {
+  let PLANTED = '';
+  let GH = '';
+  let SHIM = '';
+  before(() => {
+    // Same config as ROOT, plus a json.py whose import ends the reader with no output.
+    PLANTED = join(tmp, 'planted');
+    mkdirSync(join(PLANTED, '.claude'), { recursive: true });
+    for (const f of ['harness.json', 'money-paths', 'steer-risk.md'])
+      copyFileSync(join(ROOT, '.claude', f), join(PLANTED, '.claude', f));
+    spawnSync('git', ['init', '-q'], { cwd: PLANTED });
+    writeFileSync(join(PLANTED, 'json.py'), 'import sys\nsys.exit(0)\n');
+    // A gh for the configured repo whose PR #5 has no markers.
+    GH = join(tmp, 'gh-nomarkers');
+    mkdirSync(GH);
+    writeFileSync(
+      join(GH, 'gh'),
+      [
+        '#!/usr/bin/env bash',
+        'case "$1 $2" in',
+        '  "repo view") echo o/fixture ;;',
+        `  "pr view") printf '%s' '{"number":5,"headRefOid":"abcdef1234567","comments":[]}' ;;`,
+        '  "api "*) echo README.md ;;',
+        'esac',
+      ].join('\n') + '\n'
+    );
+    chmodSync(join(GH, 'gh'), 0o755);
+    // A python3 that prints nothing and exits 0 (a reader that silently fails).
+    SHIM = join(tmp, 'py-shim');
+    mkdirSync(SHIM);
+    writeFileSync(join(SHIM, 'python3'), '#!/bin/sh\ncat >/dev/null\nexit 0\n');
+    chmodSync(join(SHIM, 'python3'), 0o755);
+  });
+  const hook = (name, root, input, env = {}) =>
+    spawnSync('bash', [HOOK(name)], {
+      cwd: root,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root, ...env },
+      input: JSON.stringify(input),
+      encoding: 'utf8',
+    });
+
+  it('guard-write: a Write to .claude/harness.json is still blocked', () => {
+    const r = hook('guard-write.sh', PLANTED, { tool_name: 'Write', tool_input: { file_path: join(PLANTED, '.claude', 'harness.json') } });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /BLOCKED: \.claude\/harness\.json/);
+  });
+
+  it('merge-gate: gh pr merge 5 with no markers is still blocked', () => {
+    const r = hook('merge-gate.sh', PLANTED, { cwd: PLANTED, tool_input: { command: 'gh pr merge 5' } }, {
+      PATH: `${GH}:${process.env.PATH}`,
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /^BLOCKED by merge-gate: /);
+  });
+
+  it('guard-write: a reader that prints nothing blocks (config present) and passes (no config)', () => {
+    const input = { tool_name: 'Write', tool_input: { file_path: join(ROOT, 'README.md') } };
+    const r = hook('guard-write.sh', ROOT, input, { PATH: `${SHIM}:${process.env.PATH}` });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /^BLOCKED by guard-write: /);
+    const off = join(tmp, 'off-shim');
+    mkdirSync(off);
+    spawnSync('git', ['init', '-q'], { cwd: off });
+    assert.equal(hook('guard-write.sh', off, input, { PATH: `${SHIM}:${process.env.PATH}` }).status, 0);
+  });
+});
+
 describe('plugin.json', () => {
   it('declares the Claude Code floor that honours onFailure', () => {
     assert.equal(MANIFEST.engines?.['claude-code'], '>=2.1.295');
