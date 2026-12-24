@@ -32,8 +32,13 @@ SENTINEL="${TMPDIR:-/tmp}/harness-retro-${SESSION_ID:-$(printf '%s' "$CWD" | sha
 [ -f "$SENTINEL" ] && exit 0
 
 # stdin text -> Stop additionalContext JSON (json.dumps escapes quotes/newlines/backticks from config).
+# The sentinel is set only once the JSON exists, so a failed emit cannot swallow the session's nudge.
 emit() {
-  python3 -c 'import sys,json; print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": sys.stdin.read()}}))' 2>/dev/null || true
+  local out
+  out=$(python3 -c 'import sys,json; print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": sys.stdin.read()}}))' 2>/dev/null) || out=''
+  [ -n "$out" ] || return 0
+  touch "$SENTINEL" 2>/dev/null || true
+  printf '%s\n' "$out"
 }
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -41,7 +46,7 @@ cfg=$("$here/../bin/harness-config" sh trunk retro.paths contextSource 2>&1)
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
-  *) touch "$SENTINEL" 2>/dev/null || true; printf '[retro] WARNING: %s\n' "$cfg" | emit; exit 0 ;;
+  *) printf '[retro] WARNING: %s\n' "$cfg" | emit; exit 0 ;;
 esac
 
 # Did this branch actually change retro.paths? (committed vs the trunk, or uncommitted in the tree)
@@ -53,13 +58,12 @@ CHANGED=$(git -C "$CWD" diff --name-only "$HC_trunk...HEAD" -- $HC_retro_paths 2
 set +f
 [ -z "$CHANGED" ] && exit 0
 
-touch "$SENTINEL" 2>/dev/null || true
 emit <<EOF
 [retro] Session touched $HC_retro_paths. Before you wrap: did anything durable surface — a gotcha a future
 agent must read before editing, a "don't do X here", a non-obvious invariant? If so, capture it now
 so it isn't lost:
   • a constraint/gotcha → \`$HC_contextSource\` "Known Issues / Watch Out For" (the pipeline reads it)
   • a cross-session fact worth remembering → file-based memory
-Skip if nothing durable came up. Non-blocking reminder.
+Skip if nothing durable came up. Non-blocking: this reminder appears once per session.
 EOF
 exit 0
