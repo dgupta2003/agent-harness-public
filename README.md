@@ -35,8 +35,9 @@ run in a container or VM.
 - **Deny rules** (both example settings files): force-push, `rm -rf`, `.env` reads, and Edit on
   `.claude/harness.json`, the risk list, the steer files, `.githooks/` and `scripts/harness/` (the committed
   tripwire hook runs it at session start, outside any sandbox). In permission rules `/path` anchors at the
-  settings source (the project root for `.claude/settings.json`, `~/.claude` for user settings, the file's own
-  directory for `--settings <file>`) and `./path` at the current directory ([where a pattern
+  settings source (the directory Claude Code was started in for `.claude/settings.json`, so start it at the
+  project root; `~/.claude` for user settings, the file's own directory for `--settings <file>`) and `./path` at
+  the current directory ([where a pattern
   anchors](https://code.claude.com/docs/en/permissions.md#where-a-pattern-anchors)). guard-write blocks the same
   files in-session; the deny rules are a second layer that holds even if the plugin is disabled. Pin the
   marketplace `ref` to a tag, or to a full commit SHA, which cannot move.
