@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,6 +28,7 @@ const audit = (profile) => {
   const r = spawnSync(process.execPath, [AUDIT, '--project-only', '--json'], {
     cwd: dir, env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, encoding: 'utf8',
   });
+  rmSync(dir, { recursive: true, force: true });
   return { r, checks: JSON.parse(r.stdout).checks };
 };
 
@@ -51,6 +52,15 @@ test('examples settings.hardened.json turns the sandbox on and fails closed', ()
   assert.equal(sandbox.allowUnsandboxedCommands, false);
   assert.equal(sandbox.failIfUnavailable, true);
   for (const p of ['.claude/harness.json', '.claude/risk-paths', '.claude/rules/steer-risk.md',
-    '.claude/rules/steer-strict.md', '.githooks/**', '.env', 'scripts/harness/**'])
+    '.claude/rules/steer-strict.md', '.githooks/**', '.env', '.env*', 'scripts/harness/**'])
     assert.ok(sandbox.filesystem.denyWrite.includes(p), p);
+});
+
+test('README Hardening says how to apply the hardened profile and the .env* platform limit', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8').replace(/\s+/g, ' ');
+  const h = readme.slice(readme.indexOf('## Hardening'), readme.indexOf('## Layout'));
+  assert.match(h, /--settings \.claude\/settings\.hardened\.json/);
+  assert.match(h, /`\.env\*`[^.]*macOS/);
+  const ex = readFileSync(join(root, 'examples/README.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(ex, /--settings \.claude\/settings\.hardened\.json/);
 });
