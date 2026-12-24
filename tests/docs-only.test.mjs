@@ -170,7 +170,8 @@ describe('harness-docs-only', () => {
     assert.doesNotMatch(risk.stdout + risk.stderr, raw);
   });
   it('#53: the risk message names the whole first match when it holds a newline', () => {
-    const r = repo();
+    // docs/*/*.md: `*` spans a newline, so the path is a docs path and reaches the risk check.
+    const r = repo({ docsPaths: ['docs/*/*.md'] });
     const [c, d] = change(r, ['docs/payments/a\nb.md', 'docs/payments/z.md']);
     const risk = run(r, c, d);
     assert.equal(risk.status, 1);
