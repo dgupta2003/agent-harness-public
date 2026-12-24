@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CI = join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'ci.yml');
-// hooks.json uses "onFailure", which older CLIs reject.
+// Floor: the hooks.json "onFailure" key (hook failure policy) needs Claude Code 2.1.295+.
 const FLOOR = [2, 1, 295];
 
 it('ci.yml installs @anthropic-ai/claude-code at an exact version at or above the floor', () => {

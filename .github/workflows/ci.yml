@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # Exact pin (>= 2.1.295, tests/ci-workflow.test.mjs). To bump: set the CLI package's `stable` dist-tag (npm view <pkg> dist-tags).
+      # Exact pin, kept >= 2.1.295 by tests/ci-workflow.test.mjs. To bump: use the version that `npm view` on this package lists as its `stable` dist-tag.
       - run: npm install -g @anthropic-ai/claude-code@2.1.352
       - name: Validate marketplace and plugin
         run: |
