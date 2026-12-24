@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook on Edit|Write.
+# PreToolUse hook on Edit|Write|NotebookEdit.
 #
 # Two jobs:
 #   1. BLOCK (exit 2, any letter case, guardWrite.block globs included) writes to secrets, .git/*, .claude/harness.json, .claude/settings*.json, .githooks/*,
@@ -21,7 +21,8 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-p = d.get("tool_input", {}).get("file_path", "") or ""
+ti = d.get("tool_input", {})
+p = ti.get("file_path") or ti.get("notebook_path") or ""
 # Two forms (security review): the lexical path (`docs/../secrets/x` normalised, symlinks kept) and the
 # realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
 # A control character (e.g. a newline) would split the two lines below differently: refuse it.
