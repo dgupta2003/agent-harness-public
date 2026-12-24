@@ -75,11 +75,11 @@ describe('PreToolUse gates fail closed', () => {
     }
   });
 
-  it('merge-gate has an explicit timeout sized for its gh calls; guard-write keeps 5 s', () => {
+  it('merge-gate has an explicit timeout sized for its gh calls; guard-write has 15 s', () => {
     const t = hookFor('PreToolUse', 'merge-gate.sh').timeout;
     assert.equal(typeof t, 'number', 'merge-gate timeout');
     assert.ok(t >= 10 && t <= 120, `merge-gate timeout ${t}`);
-    assert.equal(hookFor('PreToolUse', 'guard-write.sh').timeout, 5);
+    assert.equal(hookFor('PreToolUse', 'guard-write.sh').timeout, 15);
   });
 
   it('merge-gate on a hanging gh times out and the merge is blocked', async () => {
