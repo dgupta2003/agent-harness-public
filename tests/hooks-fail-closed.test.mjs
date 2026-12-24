@@ -136,6 +136,15 @@ describe('NotebookEdit coverage', () => {
     assert.match(r.stderr, /BLOCKED: \.claude\/harness\.json/);
   });
 
+  it('a benign file_path cannot shadow a blocked notebook_path (two different paths block)', () => {
+    const r = guard({
+      tool_name: 'Edit',
+      tool_input: { file_path: join(ROOT, 'README.md'), notebook_path: join(ROOT, '.claude', 'harness.json') },
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /^BLOCKED by guard-write: the payload names two different paths/);
+  });
+
   it('NotebookEdit on a risk path gets the steer note, like file_path', () => {
     const r = guard({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(ROOT, 'src', 'lib', 'payments', 'x.ipynb') } });
     assert.equal(r.status, 0, r.stderr);
