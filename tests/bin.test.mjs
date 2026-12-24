@@ -717,25 +717,27 @@ describe('one escape class and format (#48) and NUL output (#53)', () => {
     assert.deepEqual(copies, ['harness-config'], 'no bin tool keeps its own copy of the class');
   });
 
-  test('is-risk-path -z -- prints matches NUL-terminated; default output and exit codes unchanged (#53)', () => {
+  test('is-risk-path HARNESS_RISK_NUL=1 prints matches NUL-terminated; no argument can select it (#53)', () => {
     const dir = project();
     put(dir, '.claude/risk-paths', 'src/pay/*\n');
-    let r = run('harness-is-risk-path', ['-z', '--', 'src/pay/a\nb.ts', 'x.md', 'src/pay/c.ts'], dir);
+    const nul = { HARNESS_RISK_NUL: '1' };
+    let r = run('harness-is-risk-path', ['src/pay/a\nb.ts', 'x.md', 'src/pay/c.ts'], dir, nul);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'src/pay/a\nb.ts\0src/pay/c.ts\0');
-    r = run('harness-is-risk-path', ['-z', '--', 'x.md'], dir);
+    r = run('harness-is-risk-path', ['x.md'], dir, nul);
     assert.equal(r.status, 1);
     assert.equal(r.stdout, '');
     r = run('harness-is-risk-path', ['src/pay/a\nb.ts', 'src/pay/c.ts'], dir);
     assert.equal(r.stdout, 'src/pay/a\nb.ts\nsrc/pay/c.ts\n', 'default output unchanged');
-    // A changed file named -z (no -- after it) is still a path, so no file name can switch a default caller.
+    // Every argument is a path: one file named "-z<LF>--" reaches merge-gate's newline-split call as `-z`, `--`
+    // (advisor, #57), so no argument may switch the output or drop a name from matching.
     put(dir, '.claude/risk-paths', '*\n');
-    r = run('harness-is-risk-path', ['-z'], dir);
+    r = run('harness-is-risk-path', ['-z', '--'], dir);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, '-z\n');
-    r = run('harness-is-risk-path', ['-z', 'a'], dir);
-    assert.equal(r.stdout, '-z\na\n');
+    assert.equal(r.stdout, '-z\n--\n');
     r = run('harness-is-risk-path', ['-z', '--', '--self-check'], dir);
-    assert.equal(r.stdout, '--self-check\0', 'after -z --, every argument is a path');
+    assert.equal(r.stdout, '-z\n--\n--self-check\n');
+    r = run('harness-is-risk-path', [], dir, nul);
+    assert.equal(r.status, 1, 'NUL mode with no paths: no match, not list mode');
   });
 });
