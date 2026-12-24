@@ -48,7 +48,7 @@ run in a container or VM.
   [sandbox reference](https://code.claude.com/docs/en/sandbox-reference.md).
 - **Platforms**: the sandbox runs on macOS, Linux and WSL2, not native Windows, where `failIfUnavailable: true`
   makes Claude Code exit at startup ([admin config](https://code.claude.com/docs/en/sandbox-admin-config.md)).
-  Linux and WSL2 need extra packages (see sandbox-setup in the same docs).
+  Linux and WSL2 need extra packages ([sandbox setup](https://code.claude.com/docs/en/sandbox-setup.md)).
 - **Org-locked settings** (managed settings only, see
   [managed settings](https://code.claude.com/docs/en/managed-settings.md)): `allowManagedHooksOnly` (only
   managed hooks run; this also stops the plugin's own hooks unless your org ships them managed),
