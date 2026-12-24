@@ -124,3 +124,13 @@ test('code review: step 3 drops out-of-Scope improvements consistently with find
   assert.match(s3, /non-polish out-of-Scope improvements are dropped here/);
   assert.match(s3, /`breaks:` for a pre-existing defect inside Scope on a changed line/);
 });
+
+test('code review: merge policy is not a review finding (#54)', () => {
+  const s = read('skills/code-review/SKILL.md');
+  const s2 = between(s, '2. Launch 3 parallel agents', 'The three reviewers');
+  assert.match(s2, /Merge policy is not a review finding/);
+  assert.match(s2, /only by the orchestrator/);
+  assert.match(s2, /CLAUDE\.md\/AGENTS\.md/);
+  const c = between(s, 'Reviewer c:', '3. Drop any finding');
+  assert.match(c, /merge-policy rules .* not audited here and not reported/);
+});
