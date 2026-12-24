@@ -2,6 +2,7 @@
 // NotebookEdit goes through the same write guard and context regeneration as Edit/Write.
 // Claude Code's rule, modelled by verdict(): exit 2 blocks, exit 0 allows, and any other exit, a signal
 // or a timeout counts as a block only when the entry sets "onFailure": "block" (sync hooks only).
+// Source: Claude Code 2.1.295+: onFailure "block" turns a failed or timed-out sync hook into a block (2.1.325 binary + `claude plugin validate`).
 // Run: node --test tests/hooks-fail-closed.test.mjs
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -143,6 +144,19 @@ describe('NotebookEdit coverage', () => {
     });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /^BLOCKED by guard-write: the payload names two different paths/);
+  });
+
+  it('a two-path payload in a project with no harness.json exits 0 (harness off)', () => {
+    const off = join(tmp, 'off-two');
+    mkdirSync(off);
+    spawnSync('git', ['init', '-q'], { cwd: off });
+    const r = spawnSync('bash', [HOOK('guard-write.sh')], {
+      cwd: off,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: off },
+      input: JSON.stringify({ tool_input: { file_path: join(off, 'README.md'), notebook_path: join(off, 'x.ipynb') } }),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
   });
 
   it('NotebookEdit on a risk path gets the steer note, like file_path', () => {
