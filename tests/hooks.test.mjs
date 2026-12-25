@@ -418,6 +418,18 @@ describe('gate hardening, round 2 (security review 2026-12-19)', () => {
   });
 });
 
+describe('merge-gate: a lone changed file named --self-check', () => {
+  it('a failing self-check is risk: the n/a security marker does not let it merge', async () => {
+    const stub = join(tmp, 'stub-mktemp');
+    mkdirSync(stub, { recursive: true });
+    writeFileSync(join(stub, 'mktemp'), '#!/bin/sh\nexit 1\n');
+    chmodSync(join(stub, 'mktemp'), 0o755);
+    const na = [FOUR[0], marker('security', NA), FOUR[2], FOUR[3], ADVISOR];
+    const r = await gate(MERGE, { files: ['--self-check'], comments: na, path: `${stub}:${tmp}:${process.env.PATH}` });
+    assert.equal(r.status, 2, r.stderr);
+  });
+});
+
 describe('merge-gate pilot fixes (#12, #13)', () => {
   it('#13: text that quotes a merge is still blocked, with a clean selector and the text hint first', async () => {
     const cmd =

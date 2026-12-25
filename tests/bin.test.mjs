@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, cpSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -350,6 +350,25 @@ describe('smoke runs', () => {
     r = run('harness-is-risk-path', ['--self-check'], dir);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'harness-is-risk-path self-check ok\n', 'alone it is still the self-check');
+  });
+
+  test('is-risk-path: a failing self-check exits 2 (risk), never 1 (no risk)', () => {
+    // A lone changed file named --self-check runs the self-check; callers read 1 as "no risk", 2 as risk.
+    const dir = project();
+    const stub = mkdtempSync(join(tmpdir(), 'harness-stub-'));
+    const PATH = `${stub}:${process.env.PATH}`;
+    const mktemp = (body) => {
+      writeFileSync(join(stub, 'mktemp'), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(stub, 'mktemp'), 0o755);
+    };
+    mktemp('exit 1'); // mktemp itself fails
+    let r = run('harness-is-risk-path', ['--self-check'], dir, { PATH });
+    assert.equal(r.status, 2, r.stderr);
+    mktemp(`echo ${stub}`); // a directory: the list cannot be written or read, so an assertion fails
+    r = run('harness-is-risk-path', ['--self-check'], dir, { PATH });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /^self-check: /m);
+    assert.equal(r.stdout, '');
   });
 
   test('is-risk-path: a missing list path from config prints escaped, still exit 2 (#13)', () => {
