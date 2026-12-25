@@ -7,7 +7,8 @@
 # marker with the line `mergeGate.naLine` and a skipped advisor marker do not count.
 # The orchestrator posts these (see the task skill); only OWNER/MEMBER/COLLABORATOR comments count. Only gates the agent —
 # a human merging in the GitHub UI is unaffected. Fails CLOSED if the PR, its files, the risk-path list
-# or the repo gh resolves can't be read or don't match; a PR with no files counts as risk-path.
+# or the repo gh resolves can't be read or don't match, or if harness-is-risk-path exits other than 0
+# or 1; a PR with no files counts as risk-path.
 # Config (.claude/harness.json via bin/harness-config): absent => off (exit 0); invalid => block any
 # command mentioning `merge` (as with no python3); `mergeGate.enabled` false => off.
 set -uo pipefail
@@ -205,7 +206,12 @@ else
   money=$(bash "$bin/harness-is-risk-path" $files); money_rc=$?
   set +f; IFS=$oldifs
 fi
-[ "$money_rc" = 2 ] && block "harness-is-risk-path could not read the risk-path list ($HC_riskPaths) — merge-gate fails closed."
+# 0 = risk, 1 = no risk; anything else (2: unreadable list or failed self-check; 126/127: bash could
+# not run it; 128+N: killed) must not read as "no risk" (#74).
+case "$money_rc" in
+  0|1) ;;
+  *) block "harness-is-risk-path failed (exit $money_rc): its risk-path list ($HC_riskPaths) is unreadable, its self-check failed, or it could not run — merge-gate fails closed." ;;
+esac
 
 # One python pass per comment body: a marker counts only in its own comment, and the security
 # n/a skip is a whole-line match (not a bare `n/a` substring).
