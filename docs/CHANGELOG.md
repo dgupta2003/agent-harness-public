@@ -5,8 +5,8 @@ Gates that fail closed, one escape format across the tools, hardened example set
 external review and the wave that followed it.
 
 **Breaking: the write and merge gates now fail closed.**
-- `guard-write` and `merge-gate` block the tool call when they hang or crash (`"onFailure": "block"` in
-  `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a hung or crashed gate let the call
+- `guard-write` and `merge-gate` block the tool call when they hang, crash or exit with any status other than
+  0 or 2 (`"onFailure": "block"` in `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a hung or crashed gate let the call
   through. Needs Claude Code 2.1.295 or later; older versions are documented to ignore `onFailure`.
   `plugin.json` declares `engines.claude-code >=2.1.295`, which Claude Code reads only from 2.1.323. (#70)
 - In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit it cannot read:
@@ -24,10 +24,10 @@ external review and the wave that followed it.
   when it is the sole argument (#61, #63), and every self-check failure exits 2 (treat as risk), not 1 (#72).
 
 **Changes**
-- One escape class and format: `harness-config`'s error text and `doctor` lines and `harness-docs-only`'s
-  messages escape the session banner's character class (`\p{C}`, default-ignorables, U+2028/U+2029) plus the
-  backslash, as `\\`, `\xNN` (up to U+00FF) or `\u{…}` (hex) above. `harness-config` used a narrower list
-  and printed `\uXXXX`. A test fails if the class drifts from the banner's. (#48, #57)
+- One escape class and format: `harness-config`'s error text and `doctor` lines now escape the session banner's
+  character class (`\p{C}`, default-ignorables, U+2028/U+2029) plus the backslash, as `\\`, `\xNN` (up to
+  U+00FF) or `\u{…}` (hex) above, the format `harness-docs-only` already used; it used a narrower list and printed
+  `\uXXXX`. Both tools now share one escaper, and a test fails if the class drifts from the banner's. (#48, #57)
 - `HARNESS_RISK_NUL=1 harness-is-risk-path <path>...` prints NUL-terminated matches; no argument selects
   it, so every argument stays a path. `harness-docs-only` sets it and names the whole first risk match, even
   one holding a newline. Do not export it: `merge-gate` inherits it, which only joins the names in its
@@ -83,6 +83,8 @@ external review and the wave that followed it.
   finding" line (#60).
 - The example's marketplace `ref` pin must be bumped by hand each release (#66). In the hardened profile, the
   `.env*` glob in `denyWrite` works on macOS only; on Linux and WSL2 only the exact `.env` entry applies.
+- The example risk list does not cover `.claude/*`, so a project that copies it can change its gate policy
+  without a security review (#78).
 - Plain visible text such as ` — last done: ` inside a value can still imitate part of the banner line
   (accepted, #43), and the look-alike bar list is not exhaustive.
 
