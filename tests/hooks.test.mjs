@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -427,6 +428,33 @@ describe('merge-gate: a lone changed file named --self-check', () => {
     const na = [FOUR[0], marker('security', NA), FOUR[2], FOUR[3], ADVISOR];
     const r = await gate(MERGE, { files: ['--self-check'], comments: na, path: `${stub}:${tmp}:${process.env.PATH}` });
     assert.equal(r.status, 2, r.stderr);
+  });
+});
+
+describe('merge-gate: any harness-is-risk-path status but 0 or 1 blocks (#74)', () => {
+  // A copy of the plugin's hooks and bin with a stubbed matcher: 127 (bash cannot run it) and a
+  // kill (128+N) must not read as "no risk", where the n/a security marker would count.
+  const stubbed = (name, body) => {
+    const dir = join(tmp, `plugin-${name}`);
+    cpSync(join(PLUGIN, 'hooks'), join(dir, 'hooks'), { recursive: true });
+    cpSync(join(PLUGIN, 'bin'), join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, 'bin', 'harness-is-risk-path'), `#!/bin/bash\n${body}\n`);
+    return join(dir, 'hooks', 'merge-gate.sh');
+  };
+  const na = () => [FOUR[0], marker('security', NA), FOUR[2], FOUR[3], ADVISOR];
+  for (const [name, body, rc] of [
+    ['exit127', 'exit 127', 127],
+    ['killed', 'kill -KILL $$', 137],
+  ]) {
+    it(`a matcher that ${name === 'killed' ? 'is killed by a signal' : 'exits 127'} blocks the merge`, async () => {
+      const r = await gate(MERGE, { hook: stubbed(name, body), comments: na() });
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, new RegExp(`harness-is-risk-path failed \\(exit ${rc}\\)`));
+    });
+  }
+  it('exit 1 (no risk) still lets the n/a security marker count', async () => {
+    const r = await gate(MERGE, { hook: stubbed('exit1', 'exit 1'), comments: na() });
+    assert.equal(r.status, 0, r.stderr);
   });
 });
 
@@ -858,7 +886,7 @@ function gate(command, o = {}) {
     files: files.slice(0, 100).map((path) => ({ path })),
     comments: (o.comments ?? []).map((body) => ({ body, authorAssociation: o.assoc ?? 'OWNER' })),
   });
-  return bash([HOOK('merge-gate.sh')], {
+  return bash([o.hook ?? HOOK('merge-gate.sh')], {
     root: o.root ?? ROOT,
     input: JSON.stringify({ tool_input: { command }, ...(o.cwd ? { cwd: o.cwd } : {}) }),
     env: {
