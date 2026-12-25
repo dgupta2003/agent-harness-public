@@ -125,6 +125,26 @@ test('code review: step 3 drops out-of-Scope improvements consistently with find
   assert.match(s3, /`breaks:` for a pre-existing defect inside Scope on a changed line/);
 });
 
+test('code review: merge policy is not a review finding (#54)', () => {
+  const s = read('skills/code-review/SKILL.md');
+  const s2 = between(s, '2. Launch 3 parallel agents', 'The three reviewers');
+  assert.match(s2, /Merge policy is not a review finding/);
+  assert.match(s2, /only by the orchestrator/);
+  assert.match(s2, /CLAUDE\.md\/AGENTS\.md/);
+  const c = between(s, 'Reviewer c:', '3. Drop any finding');
+  assert.match(c, /merge-policy rules .* not audited here and not reported/);
+});
+
+test('code review: merge-policy line keeps gate-behaviour Scope findings (#54)', () => {
+  const s2 = between(read('skills/code-review/SKILL.md'), '2. Launch 3 parallel agents', 'The three reviewers');
+  assert.match(s2, /does not cover a diff that changes how a gate, stage or process works/);
+});
+
+test('code review: reviewer c keeps gate-behaviour Scope findings (#54)', () => {
+  const c = between(read('skills/code-review/SKILL.md'), 'Reviewer c:', '3. Drop any finding');
+  assert.match(c, /a diff that changes them is still reported under finding-tags\.md's Scope rule/);
+});
+
 test('fanout skill: Lanes no longer says Agent worktree isolation bases on HEAD, still names harness-lane', () => {
   const lanes = between(read('skills/fanout/SKILL.md'), '## 2. Lanes', '## 3');
   assert.doesNotMatch(lanes, /bases on HEAD/);
