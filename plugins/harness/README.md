@@ -87,10 +87,13 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
   every merge is refused. Fork setups set `repo` explicitly.
 - Markers count only from comments by OWNER, MEMBER or COLLABORATOR accounts: post them with a user account that has
   access, not a GitHub App or `github-actions[bot]`.
-- It fails closed: a hang or crash blocks the call (`"onFailure": "block"`, Claude Code 2.1.295+; timeout 60 s),
-  and so does any `harness-is-risk-path` status other than 0 (risk) or 1 (no risk). `guard-write` fails closed the
-  same way (timeout 15 s), and in a project with `.claude/harness.json` blocks a payload it cannot read
-  (`python3` missing, bad JSON, wrong shape).
+- It fails closed: any `harness-is-risk-path` status other than 0 (risk) or 1 (no risk) blocks the merge.
+
+### 3b. Gates fail closed
+- `merge-gate` (timeout 60 s) and `guard-write` (timeout 15 s) are registered with `"onFailure": "block"`
+  (Claude Code 2.1.295+), so a hang or crash blocks the call, whatever `mergeGate.enabled` says.
+- In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit whose payload it
+  cannot read: `python3` missing, bad JSON, the wrong shape, two different paths.
 
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
