@@ -6,8 +6,9 @@ external review and the wave that followed it.
 
 **Breaking: the write and merge gates now fail closed.**
 - `guard-write` and `merge-gate` block the tool call when they hang, crash or exit with any status other than
-  0 or 2 (`"onFailure": "block"` in `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a hung or crashed gate let the call
-  through. Needs Claude Code 2.1.295 or later; older versions are documented to ignore `onFailure`.
+  0 or 2 (`"onFailure": "block"` in `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a
+  hung or crashed gate let the call through. Needs Claude Code 2.1.295 or later; older versions are documented
+  to ignore `onFailure`.
   `plugin.json` declares `engines.claude-code >=2.1.295`, which Claude Code reads only from 2.1.323. (#70)
 - In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit it cannot read:
   `python3` missing, bad JSON, the wrong payload shape, two different paths, or nothing printed by its reader.
