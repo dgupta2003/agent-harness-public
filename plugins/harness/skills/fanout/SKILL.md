@@ -29,7 +29,8 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
 ## 2. Lanes
 - One worktree per lane, created by the orchestrator with `harness-lane <branch>`: it fetches and bases
   the lane on `origin/<trunk>` (never a stale main-checkout HEAD; Agent `isolation: "worktree"` bases on
-  HEAD, so don't use it for lanes), puts it under `.claude/worktrees/` (gc's scope), generates the context
+  the remote default branch (`worktree.baseRef: "fresh"`), not the trunk, and installs no dependencies or
+  context, so lanes still use `harness-lane`), puts it under `.claude/worktrees/` (gc's scope), generates the context
   fragments, and gives the lane its own dependencies (a copy-on-write clone when the lockfile matches,
   else an install; never a symlink to another tree's dependency folder). Its last output line is the path.
 - Brief every lane with "wrap test runs in `harness-test-lock`" (below) and "work only in your worktree".
