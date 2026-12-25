@@ -762,7 +762,7 @@ describe('session-banner', () => {
     const root = project('banner-cfgerr', `{"prefix":"acme","trunk":"s","k\u200b\uFEFF${String.fromCodePoint(0xe0041)}${'x'.repeat(100)}":1}`);
     const out = (await bash([HOOK('session-banner.sh')], { root })).stdout;
     assert.ok(!hidden(out), JSON.stringify(out));
-    // harness-config may print the invisible characters itself as \uXXXX text (#31): only the raw ones must go.
+    // harness-config may print the invisible characters itself as \u{…} text (#31, #48): only the raw ones must go.
     assert.match(out, new RegExp(`^WARNING: .*k.*${'x'.repeat(100)}`, 'm'));
   });
   it('#27 security: a huge config-error WARNING is cut at 500 characters', async () => {
