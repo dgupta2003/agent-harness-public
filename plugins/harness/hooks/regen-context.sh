@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PostToolUse hook on Edit|Write.
+# PostToolUse hook on Edit|Write|NotebookEdit.
 #
 # The context log (config `contextSource`) is the single source of truth; `contextDir` is
 # generated from it. The task skill mandates regenerating after every docs update, and the PM
@@ -8,13 +8,14 @@ set -uo pipefail
 
 payload=$(cat)
 
-file_path=$(printf '%s' "$payload" | python3 -c '
+file_path=$(printf '%s' "$payload" | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-print(d.get("tool_input", {}).get("file_path", "") or "")
+ti = d.get("tool_input", {})
+print(ti.get("file_path") or ti.get("notebook_path") or "")
 ' 2>/dev/null)
 [ -z "$file_path" ] && exit 0
 

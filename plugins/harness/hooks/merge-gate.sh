@@ -56,7 +56,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   echo "BLOCKED by merge-gate: python3 not found — fails closed." >&2
   exit 2
 fi
-hit=$(printf '%s' "$raw" | REPO="$HC_repo" python3 -c '
+hit=$(printf '%s' "$raw" | REPO="$HC_repo" python3 -I -c '
 import sys, json, re, os, shlex
 try: cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
 except Exception: sys.exit(0)
@@ -174,7 +174,7 @@ esac
 sel=${hit#MERGE}; sel=${sel# }
 
 # gh merges in the shell's cwd (the payload `cwd`, which an earlier `cd` may have moved): read the PR there.
-pcwd=$(printf '%s' "$raw" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
+pcwd=$(printf '%s' "$raw" | python3 -I -c 'import sys,json; print(json.load(sys.stdin).get("cwd") or "")' 2>/dev/null)
 # Policy (risk list, docs-only carry) stays the project's: pin it before moving into the shell's cwd.
 export CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 if [ -n "$pcwd" ]; then cd "$pcwd" 2>/dev/null || block "cannot enter the shell's cwd ($pcwd) — merge-gate fails closed."; fi
@@ -190,9 +190,9 @@ fi
 json=$(gh pr view "$sel" --json number,comments,headRefOid 2>/dev/null) \
   || block "could not read PR $sel — merge-gate fails closed. If this is text, not a merge, put it in a file: git commit -F / gh … --body-file."
 
-num=$(printf '%s' "$json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["number"])') \
+num=$(printf '%s' "$json" | python3 -I -c 'import sys,json; print(json.load(sys.stdin)["number"])') \
   || block "could not parse the PR JSON — merge-gate fails closed."
-head=$(printf '%s' "$json" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("headRefOid") or "")')
+head=$(printf '%s' "$json" | python3 -I -c 'import sys,json; print(json.load(sys.stdin).get("headRefOid") or "")')
 # `gh pr view --json files` is capped at 100 entries (GraphQL connection); the REST list paginates.
 files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$num/files" --jq '.[].filename' 2>/dev/null) \
   || block "could not list PR #$num's files — merge-gate fails closed."
@@ -210,7 +210,7 @@ fi
 # One python pass per comment body: a marker counts only in its own comment, and the security
 # n/a skip is a whole-line match (not a bare `n/a` substring).
 missing=$(printf '%s' "$json" | MONEY_RC="$money_rc" PR_HEAD="$head" MP="$HC_markerPrefix" \
-  STAGES="$HC_mergeGate_stages" NA="$HC_mergeGate_naLine" python3 -c '
+  STAGES="$HC_mergeGate_stages" NA="$HC_mergeGate_naLine" python3 -I -c '
 import sys, json, os, re
 # Markers count only from people with write access (security review 2026-12-19): on a public repo
 # anyone can comment, so a marker from a NONE/CONTRIBUTOR author is ignored.
@@ -266,7 +266,7 @@ if [ -n "$missing" ]; then
 fi
 # Allowed (#12): say so, or a passing gate looks the same as an absent one. additionalContext reaches
 # Claude, systemMessage the user. No permissionDecision: the normal permission flow still applies.
-NUM="$num" HEAD7="${head:0:7}" STAGES="$HC_mergeGate_stages advisor" CARRIED="${carried:0:7}" python3 -c '
+NUM="$num" HEAD7="${head:0:7}" STAGES="$HC_mergeGate_stages advisor" CARRIED="${carried:0:7}" python3 -I -c '
 import json, os
 line = "merge-gate: ok on #%s @ %s (%s)" % (os.environ["NUM"], os.environ["HEAD7"], ", ".join(os.environ["STAGES"].split()))
 if os.environ.get("CARRIED"): line += "; advisor carried from %s (docs-only since)" % os.environ["CARRIED"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook on Edit|Write.
+# PreToolUse hook on Edit|Write|NotebookEdit.
 #
 # Two jobs:
 #   1. BLOCK (exit 2, any letter case, guardWrite.block globs included) writes to secrets, .git/*, .claude/harness.json, .claude/settings*.json, .githooks/*,
@@ -10,31 +10,52 @@
 #
 # Steering, not gating, on the risk paths: active phases edit those files constantly and a
 # blocking hook there would be disabled within a day.
-# Config: absent => off (exit 0); invalid => every write blocked (exit 2) until it is fixed.
+# Config: absent => off (exit 0); invalid => every write blocked (exit 2) until it is fixed. With config present,
+# a payload it cannot read (no python3, bad JSON, wrong shape) or that names two different paths is blocked too
+# (fails closed). A path with a control character is blocked whatever the config.
 set -uo pipefail
 
 payload=$(cat)
 
-file_path=$(printf '%s' "$payload" | python3 -c '
+# A payload guard-write cannot read (no python3, bad JSON, wrong shape) or that names two different paths
+# prints `BAD <why>`; only those wait for the config read before blocking, so a project without the harness
+# is never blocked by them. CTRL (a control character) blocks before the config read. python3 -I: a json.py
+# (or os.py) an agent writes into the project cannot shadow the stdlib (security review).
+if ! command -v python3 >/dev/null 2>&1; then
+  file_path="BAD python3 not found; guard-write needs it to read the tool payload. Install python3, or ask the user to make this edit by hand."
+else
+file_path=$(printf '%s' "$payload" | python3 -I -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
-    sys.exit(0)
-p = d.get("tool_input", {}).get("file_path", "") or ""
+    print("BAD could not parse the tool payload as JSON."); sys.exit(0)
+if not isinstance(d, dict): print("BAD could not parse the tool payload: it is not a JSON object."); sys.exit(0)
+ti = d.get("tool_input", {})
+if not isinstance(ti, dict): print("BAD tool_input is not an object."); sys.exit(0)
+if any(k in ti and not isinstance(ti[k], (str, type(None))) for k in ("file_path", "notebook_path")):
+    print("BAD the file path is not a string."); sys.exit(0)
+# Two different paths: a benign file_path must not shadow a blocked notebook_path (security review).
+if ti.get("file_path") and ti.get("notebook_path") and ti.get("file_path") != ti.get("notebook_path"): print("BAD the payload names two different paths (file_path and notebook_path). Ask the user to make this edit by hand."); sys.exit(0)
+p = ti.get("file_path") or ti.get("notebook_path") or ""
 # Two forms (security review): the lexical path (`docs/../secrets/x` normalised, symlinks kept) and the
 # realpath (symlinks resolved). Blocks apply if EITHER matches, so neither `../` nor a symlink dodges one.
 # A control character (e.g. a newline) would split the two lines below differently: refuse it.
 if any(ord(c) < 32 or ord(c) == 127 for c in p): print("CTRL"); sys.exit(0)
-if p: print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
-' 2>/dev/null)
+if not p: print("NONE"); sys.exit(0)
+print(os.path.normpath(os.path.abspath(p))); print(os.path.realpath(p))
+' 2>/dev/null) || file_path="BAD the payload reader (python3) failed."
+fi
 
 if [ "$file_path" = CTRL ]; then
   echo "BLOCKED by guard-write: the file path contains a control character. Ask the user to write this file by hand." >&2
   exit 2
 fi
 
-[ -z "$file_path" ] && exit 0
+# Only an explicit NONE (a payload with no path) passes; empty output means the reader failed silently.
+[ "$file_path" = NONE ] && exit 0
+[ -n "$file_path" ] || file_path="BAD the payload reader (python3) printed nothing."
+unreadable=""; case "$file_path" in "BAD "*) unreadable="${file_path#BAD }"; file_path="" ;; esac
 lexical_path=$(printf '%s\n' "$file_path" | sed -n 1p)
 file_path=$(printf '%s\n' "$file_path" | sed -n 2p)
 
@@ -46,6 +67,10 @@ case $? in
   # Invalid config: block every write, harness.json included (it is hand-edit only, below).
   *) echo "BLOCKED by guard-write: $cfg Ask the user to fix .claude/harness.json by hand; agents never edit it." >&2; exit 2 ;;
 esac
+if [ -n "$unreadable" ]; then
+  echo "BLOCKED by guard-write: $unreadable It fails closed." >&2
+  exit 2
+fi
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 root="$(cd "$root" 2>/dev/null && pwd -P || printf %s "$root")"  # match the realpath above
 rel="${file_path#"$root"/}"
@@ -125,7 +150,7 @@ strict_only() {
 steer() { # $1 = steer file (root-relative); missing/unset => no injection
     [ -n "$1" ] || return 0
     [ -f "$root/$1" ] || { echo "guard-write: steer file $1 (in .claude/harness.json) is missing; no invariants injected." >&2; return 0; }
-    python3 - "$root/$1" <<'PY'
+    python3 -I - "$root/$1" <<'PY'
 import json, sys
 print(json.dumps({
   "hookSpecificOutput": {
