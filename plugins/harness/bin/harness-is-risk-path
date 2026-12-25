@@ -7,7 +7,8 @@
 #        HARNESS_RISK_LIST_FILE=<file> harness-is-risk-path   (no arguments) print the list's entries, one
 #                  per line (`!` exclusions kept); exit 0, or 2 if <file> is missing/unreadable. The one
 #                  parser (harness-config doctor counts with it). With any argument the env var is ignored.
-#        harness-is-risk-path --self-check   (only as the sole argument; with others it is a path, #61)
+#        harness-is-risk-path --self-check   (only as the sole argument; with others it is a path, #61);
+#                  exit 0 if it passes, 2 if it fails (a lone changed file of that name reads as risk)
 # Prints each path that matches the project's risk-path list (config `riskPaths`); exit 0 if any
 # matched, 1 if none, 2 if the list is missing/unreadable or the harness config is off/invalid
 # (fail closed: callers treat 2 as risk).
@@ -64,9 +65,9 @@ term='\n'
 # Self-check only as the sole argument: among changed files, a file named --self-check is a path (#61).
 if [ $# -eq 1 ] && [ "$1" = "--self-check" ]; then
   root=/r
-  t=$(mktemp) || exit 1
+  t=$(mktemp) || exit 2
   printf '%s\n' '# c' 'src/pay/*' '!src/pay/ok.ts' '# @strict-paths' 'cfg.json' > "$t"
-  fail() { rm -f "$t"; echo "self-check: $1" >&2; exit 1; }
+  fail() { rm -f "$t"; echo "self-check: $1" >&2; exit 2; }
   [ "$(match "$t" /r/src/pay/a/b.ts)" = "src/pay/a/b.ts" ] || fail "* spans /, absolute path made relative"
   match "$t" src/pay/ok.ts >/dev/null && fail "! excludes"
   match "$t" cfg.json >/dev/null || fail "strict block entries still match"
