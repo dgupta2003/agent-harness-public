@@ -7,9 +7,11 @@ external review and the wave that followed it.
 **Breaking: the write and merge gates now fail closed.**
 - `guard-write` and `merge-gate` block the tool call when they hang, crash or exit with any status other than
   0 or 2 (`"onFailure": "block"` in `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a
-  hung or crashed gate let the call through. Needs Claude Code 2.1.295 or later; older versions are documented
-  to ignore `onFailure`.
-  `plugin.json` declares `engines.claude-code >=2.1.295`, which Claude Code reads only from 2.1.323. (#70)
+  hung or crashed gate let the call through. The docs give Claude Code 2.1.295 as the minimum for `onFailure`;
+  what older versions do with the key is not verified. (#70)
+- `plugin.json` declares `engines.claude-code >=2.1.295`. Claude Code reads the field from 2.1.323, strips it
+  from 2.1.76 to 2.1.322, and from 2.0.15 to 2.1.75 rejects the manifest (`Unrecognized key`), so the plugin does
+  not load there at all: no gates, hooks or skills. (#70)
 - In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit it cannot read:
   `python3` missing, bad JSON, the wrong payload shape, two different paths, or nothing printed by its reader.
   Projects without `harness.json` are not affected. (#70)
@@ -38,25 +40,26 @@ external review and the wave that followed it.
 - The retro nudge reaches the model (Stop `additionalContext`) and the invalid-config warning with it; the
   text has control characters other than tab and newline stripped and is cut after 2000 characters (then `…`).
   Either one continues the turn once per session: the nudge when `retro.paths` changed, the warning whenever the
-  config is invalid, read-only sessions included. Claude Code that ignores Stop `additionalContext` shows neither, as
-  before. (#67)
+  config is invalid, read-only sessions included. (#67)
 - `secret-scan` warns on Stripe `sk_live_`/`rk_live_`, Azure `AccountKey=` and GCP service-account JSON. It
   scans typed prompts only and only warns; words such as `disk_live_…` may warn. (#67)
 - `/harness:code-review`: reviewers do not report whether a file is a gate change; only the orchestrator
   applies the project's merge rule. A diff that changes how a gate, stage or process works is still
   reported. (#54, #56)
-- Examples and docs: `examples/.claude/settings.json` passes `harness-audit --project-only` and pins the
-  marketplace to `v0.8.0`; `examples/.claude/settings.hardened.json` adds a sandbox profile; the root README has
-  a Hardening section (Claude Code permissions, sandbox, managed settings; Bash permission rules and the sandbox
-  are not a security boundary);
-  `/harness:fanout` no longer says Agent `isolation: worktree` bases on HEAD. (#65)
+- Examples and docs: the deny list in `examples/.claude/settings.json` passes `harness-audit --project-only`, and
+  it pins the marketplace to `v0.8.0`; `examples/.claude/settings.hardened.json` adds a sandbox profile; the root
+  README has a Hardening section (Claude Code permissions, sandbox, managed settings; Bash permission rules and the
+  sandbox are not a security boundary); `/harness:fanout` no longer says Agent `isolation: worktree` bases on HEAD.
+  (#65)
 - CI pins the Claude Code CLI to 2.1.352; bump it by hand. (#64)
 
 **Upgrading**
-- Update Claude Code to 2.1.295 or later. On older versions the gates still fail open on a hang or crash.
-- Restart Claude Code after updating the plugin. With the gates failing closed, a plugin folder that disappears
-  mid-session (update or uninstall) blocks every Edit, Write, NotebookEdit and Bash call until restart, in
-  every project where the plugin is enabled.
+- Update Claude Code to 2.1.295 or later (see Breaking for what older versions do).
+- After updating the plugin, run `/reload-plugins` or start a new session: an open session keeps the old
+  (fail-open) hooks until then. If the plugin folder itself is removed while a session uses it (cache deleted by
+  hand, a `--plugin-dir` or local-marketplace folder moved), every Edit, Write, NotebookEdit and Bash call is
+  blocked until `/reload-plugins` or a restart, in every project where the plugin is enabled (from the docs,
+  not tested live).
 - Install `python3` on every machine that works in a harness project; without it `guard-write` blocks writes.
 - Projects that vendor `scripts/harness/`: re-copy all of the plugin's `bin/*` together. A new
   `harness-docs-only` with an old `harness-config` fails at import and fails closed (not docs-only); an old
@@ -68,9 +71,10 @@ external review and the wave that followed it.
   The hardened profile is opt-in: copy it over `settings.json` and start Claude Code at the project root.
 
 **Known limitations** (open issues)
-- Not verified in a live session: Claude Code honouring `onFailure: block`; versions before 2.1.295 ignoring
-  (not rejecting) the key; and the Stop nudge's extra turn in `claude -p` and fan-out sessions (the last message
-  may be the reply to the nudge). These rest on the docs and the CLI's own validation.
+- Not verified in a live session: Claude Code honouring `onFailure: block` (the 2.1.325 CLI carries the logic);
+  what versions before 2.1.295 do with the key; `/reload-plugins` clearing a vanished-folder lockout; and the Stop
+  nudge's extra turn in `claude -p` and fan-out sessions (the last message may be the reply to the nudge). These
+  rest on the docs and the CLI's own validation.
 - `harness-audit` checks `guard-write`'s `Edit` and `Write` wiring only, not NotebookEdit or `onFailure` (#77).
 - A fake `python3` earlier on Claude Code's `PATH` can still answer for `guard-write` and `merge-gate`
   (accepted: writing into a `PATH` folder already means arbitrary code execution). `retro-capture-nudge`,
