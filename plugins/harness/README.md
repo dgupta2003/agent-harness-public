@@ -87,6 +87,10 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
   every merge is refused. Fork setups set `repo` explicitly.
 - Markers count only from comments by OWNER, MEMBER or COLLABORATOR accounts: post them with a user account that has
   access, not a GitHub App or `github-actions[bot]`.
+- It fails closed: a hang or crash blocks the call (`"onFailure": "block"`, Claude Code 2.1.295+; timeout 60 s),
+  and so does any `harness-is-risk-path` status other than 0 (risk) or 1 (no risk). `guard-write` fails closed the
+  same way (timeout 15 s), and in a project with `.claude/harness.json` blocks a payload it cannot read
+  (`python3` missing, bad JSON, wrong shape).
 
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
