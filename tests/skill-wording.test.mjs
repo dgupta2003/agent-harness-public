@@ -144,3 +144,9 @@ test('code review: reviewer c keeps gate-behaviour Scope findings (#54)', () => 
   const c = between(read('skills/code-review/SKILL.md'), 'Reviewer c:', '3. Drop any finding');
   assert.match(c, /a diff that changes them is still reported under finding-tags\.md's Scope rule/);
 });
+
+test('fanout skill: Lanes no longer says Agent worktree isolation bases on HEAD, still names harness-lane', () => {
+  const lanes = between(read('skills/fanout/SKILL.md'), '## 2. Lanes', '## 3');
+  assert.doesNotMatch(lanes, /bases on HEAD/);
+  assert.match(lanes, /harness-lane/);
+});

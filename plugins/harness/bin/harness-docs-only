@@ -5,7 +5,8 @@
 //
 //   harness-docs-only <base> <head>   exit 0 docs-only, 1 not (prints the first non-docs path), 2 error
 //   harness-docs-only --self-check
-// Printed paths and refs are escaped (control, bidi and invisible characters as \xNN / \u{…}).
+// Printed paths and refs are escaped with harness-config's escapeControl: the session banner's strip class
+// plus the backslash, as \xNN up to U+00FF and \u{…} above, a backslash doubled.
 //
 // Docs paths: config `docsPaths` (default specs/**, docs/**, root *.md) plus the context log; a docs
 // path must also be a plain non-executable file with a document/image extension (DOC_EXT)
@@ -16,7 +17,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { load, projectRoot } from './harness-config';
+import { escapeControl, load, projectRoot } from './harness-config';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Never docs: harness policy, git hooks, vendored gate tools, CI, plugin code, and the instruction files
@@ -33,14 +34,8 @@ const DOC_EXT = /\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|webp)$/i;
 const PLAIN_MODES = new Set(['100644', '000000']);
 export const DEFAULT_DOCS = ['specs/**', 'docs/**', '*.md'];
 
-// Printed paths are repo-controlled file names (#49): control, bidi and invisible characters never reach
-// the terminal raw. The class is copied from the session banner's HARNESS_STRIP, plus the backslash so the
-// escape stays unambiguous; #48 plans one class shared by the banner, harness-config and this file.
-export const escapePath = (s) => s.replace(/[\\\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu, (ch) => {
-  const n = ch.codePointAt(0);
-  if (ch === '\\') return '\\\\';
-  return n <= 0xff ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u{${n.toString(16)}}`;
-});
+// Printed paths are repo-controlled file names (#49): escaped with harness-config's one class and format (#48).
+export const escapePath = escapeControl;
 
 // Glob to RegExp: `**/` any number of directories (including none), `**` anything, `*` and `?` within
 // one path segment. Everything else literal.
@@ -149,13 +144,14 @@ function main([base, head]) {
     console.log(`not docs-only: ${escapePath(notDocs)}`);
     process.exit(1);
   }
+  // HARNESS_RISK_NUL: NUL-terminated matches, so the first one is named whole even when it holds a newline (#53).
   const risk = spawnSync(join(HERE, 'harness-is-risk-path'), files, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, HARNESS_RISK_NUL: '1' },
   });
   if (risk.status === 0) {
-    console.log(`not docs-only: ${escapePath(risk.stdout.split('\n')[0])} is on the risk-path list`);
+    console.log(`not docs-only: ${escapePath(risk.stdout.split('\0')[0])} is on the risk-path list`);
     process.exit(1);
   }
   if (risk.status !== 1) {

@@ -337,6 +337,21 @@ describe('smoke runs', () => {
     assert.equal(r.stdout, '--list\n', 'any argument means match mode, whatever the env var');
   });
 
+  test('is-risk-path: a changed file named --self-check among others is matched as a path, not a mode (#61)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', '--self-check\nsrc/pay/*\n');
+    let r = run('harness-is-risk-path', ['--self-check', 'README.md'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '--self-check\n', 'matched as a path, self-check not run');
+    put(dir, '.claude/risk-paths', 'src/pay/*\n');
+    r = run('harness-is-risk-path', ['--self-check', 'README.md'], dir);
+    assert.equal(r.status, 1, 'no match is 1, whatever the self-check would say');
+    assert.equal(r.stdout, '');
+    r = run('harness-is-risk-path', ['--self-check'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'harness-is-risk-path self-check ok\n', 'alone it is still the self-check');
+  });
+
   test('is-risk-path: a missing list path from config prints escaped, still exit 2 (#13)', () => {
     const dir = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u001b[2J\u202e\u2028.txt' } });
     const r = run('harness-is-risk-path', ['x'], dir);
@@ -462,17 +477,17 @@ describe('smoke runs', () => {
       assert.match(r.stderr, /\\x1b\[2J\\x9b/);
     });
 
-    test('bidi and line-separator characters in config strings print as \\uXXXX (#13)', () => {
+    test('bidi and line-separator characters in config strings print as \\u{…} (#13, #48)', () => {
       const dir = project({ config: { prefix: 'p\u202ex\u2028y', trunk: 't', 'k\u2066\u2029': 1 } });
       put(dir, '.claude/risk-paths', 'src/*');
       const bidi = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
       let r = doctor(dir);
       assert.doesNotMatch(r.stdout, bidi);
-      assert.match(r.stdout, /k\\u2066\\u2029/, 'unknown key name escaped in the load error doctor prints');
+      assert.match(r.stdout, /k\\u\{2066\}\\u\{2029\}/, 'unknown key name escaped in the load error doctor prints');
       writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p\u202ex\u2028y', trunk: 't' }));
       r = doctor(dir);
       assert.doesNotMatch(r.stdout, bidi);
-      assert.match(r.stdout, /prefix p\\u202ex\\u2028y/);
+      assert.match(r.stdout, /prefix p\\u\{202e\}x\\u\{2028\}y/);
     });
 
     test('gh that hangs: a timeout warning, not a hang (#13)', () => {
@@ -628,12 +643,12 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     put(dir, '.claude/risk-paths', 'src/*\n');
     let r = run('harness-config', ['doctor'], dir);
     assert.doesNotMatch(r.stdout, /[\u061c\u200b-\u200d\ufeff]/);
-    assert.match(r.stdout, /prefix p\\u061c\\u200b\\u200c\\u200d\\ufeffq, /);
+    assert.match(r.stdout, /prefix p\\u\{61c\}\\u\{200b\}\\u\{200c\}\\u\{200d\}\\u\{feff\}q, /);
     assert.match(r.stdout, /trunk a\\\\x1b\\x1b$/m, 'a literal backslash prints doubled, unlike an escape');
     writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 't', 'k\ufeff\\': 1 }));
     r = run('harness-config', ['get', 'trunk'], dir);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /unknown key k\\ufeff\\\\ /);
+    assert.match(r.stderr, /unknown key k\\u\{feff\}\\\\ /);
     const gone = project({ config: { prefix: 'p', trunk: 't', riskPaths: 'gone\u200b\u061c\\x.txt' } });
     r = run('harness-is-risk-path', ['x'], gone);
     assert.equal(r.status, 2);
@@ -688,5 +703,56 @@ describe('config and matcher follow-ups (#29-#33)', () => {
     assert.equal(r.status, 0, r.stdout);
     assert.match(r.stdout, /^warn {2}scripts\/harness\/: this is the vendored copy; run the plugin's harness-config doctor to compare$/m);
     assert.match(r.stdout, /^warn {2}plugin: no manifest version at .*; cannot check minVersion$/m);
+  });
+});
+
+describe('one escape class and format (#48) and NUL output (#53)', () => {
+  const ROOT = join(BIN, '..', '..', '..');
+  test('harness-config escapes every category the banner strips, as \\xNN / \\u{…} (#48)', () => {
+    // soft hyphen (Cf), U+2065 (Cn), U+206A (Cf), a variation selector (Mn, default-ignorable), U+FFF9 (Cf),
+    // a tag character (astral Cf), private use (Co), plus a lone surrogate (Cs)
+    const odd = '\u00ad\u2065\u206a\ufe00\ufff9\u{e0041}\ue000\ud800';
+    const dir = project({ config: { prefix: `p${odd}q`, trunk: 't' } });
+    put(dir, '.claude/risk-paths', 'src/*\n');
+    let r = run('harness-config', ['doctor'], dir);
+    assert.ok(r.stdout.includes('prefix p\\xad\\u{2065}\\u{206a}\\u{fe00}\\u{fff9}\\u{e0041}\\u{e000}\\u{d800}q, '), r.stdout);
+    writeFileSync(join(dir, '.claude', 'harness.json'), JSON.stringify({ prefix: 'p', trunk: 't', [`k${odd}`]: 1 }));
+    r = run('harness-config', ['get', 'trunk'], dir);
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes('unknown key k\\xad\\u{2065}\\u{206a}\\u{fe00}\\u{fff9}\\u{e0041}\\u{e000}\\u{d800}'), r.stderr);
+    for (const out of [r.stdout, r.stderr]) assert.doesNotMatch(out, /(?!\n)[\p{C}\p{Default_Ignorable_Code_Point}]/u, 'no raw character but the line ends');
+  });
+
+  test("the canonical class is the banner's HARNESS_STRIP, and it lives in one bin file (#48)", async () => {
+    const banner = readFileSync(join(ROOT, 'plugins', 'harness', 'hooks', 'session-banner.sh'), 'utf8');
+    const strip = banner.match(/^export HARNESS_STRIP='([^']*)'$/m)[1];
+    const { STRIP_CLASS } = await import(join(BIN, 'harness-config'));
+    assert.equal(STRIP_CLASS, strip, 'harness-config and the session banner disagree on the strip class');
+    const copies = readdirSync(BIN).filter((f) => readFileSync(join(BIN, f), 'utf8').includes('Default_Ignorable_Code_Point'));
+    assert.deepEqual(copies, ['harness-config'], 'no bin tool keeps its own copy of the class');
+  });
+
+  test('is-risk-path HARNESS_RISK_NUL=1 prints matches NUL-terminated; no argument can select it (#53)', () => {
+    const dir = project();
+    put(dir, '.claude/risk-paths', 'src/pay/*\n');
+    const nul = { HARNESS_RISK_NUL: '1' };
+    let r = run('harness-is-risk-path', ['src/pay/a\nb.ts', 'x.md', 'src/pay/c.ts'], dir, nul);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'src/pay/a\nb.ts\0src/pay/c.ts\0');
+    r = run('harness-is-risk-path', ['x.md'], dir, nul);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    r = run('harness-is-risk-path', ['src/pay/a\nb.ts', 'src/pay/c.ts'], dir);
+    assert.equal(r.stdout, 'src/pay/a\nb.ts\nsrc/pay/c.ts\n', 'default output unchanged');
+    // Every argument is a path: one file named "-z<LF>--" reaches merge-gate's newline-split call as `-z`, `--`
+    // (advisor, #57), so no argument may switch the output or drop a name from matching.
+    put(dir, '.claude/risk-paths', '*\n');
+    r = run('harness-is-risk-path', ['-z', '--'], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '-z\n--\n');
+    r = run('harness-is-risk-path', ['-z', '--', '--self-check'], dir);
+    assert.equal(r.stdout, '-z\n--\n--self-check\n');
+    r = run('harness-is-risk-path', [], dir, nul);
+    assert.equal(r.status, 1, 'NUL mode with no paths: no match, not list mode');
   });
 });

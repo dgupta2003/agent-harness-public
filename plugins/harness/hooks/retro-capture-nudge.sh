@@ -8,9 +8,17 @@
 # most ONCE per session, and only when the branch has changed something under `retro.paths`
 # (committed vs the trunk OR uncommitted) — no nag on read-only / planning sessions.
 #
-# Reads the Stop event JSON on stdin (session_id, cwd). Exit 0 = allow stop; we never block.
+# Reads the Stop event JSON on stdin (session_id, cwd, stop_hook_active). Exit 0 = allow stop; we never
+# block. Output is Stop `hookSpecificOutput.additionalContext` JSON (plain Stop stdout never reaches the
+# model); that continues the turn once so Claude can act, hence the stop_hook_active bail-out below and
+# the sentinel also covering the invalid-config warning.
 set -uo pipefail
 INPUT=$(cat 2>/dev/null || true)
+# Already continuing because of a Stop hook: say nothing, or we would loop.
+ACTIVE=$(printf '%s' "$INPUT" | python3 -c "import sys,json
+try: print(json.load(sys.stdin).get('stop_hook_active') is True)
+except Exception: pass" 2>/dev/null || true)
+[ "$ACTIVE" = True ] && exit 0
 SESSION_ID=$(printf '%s' "$INPUT" | python3 -c "import sys,json
 try: print(json.load(sys.stdin).get('session_id',''))
 except Exception: pass" 2>/dev/null || true)
@@ -23,12 +31,28 @@ except Exception: pass" 2>/dev/null || true)
 SENTINEL="${TMPDIR:-/tmp}/harness-retro-${SESSION_ID:-$(printf '%s' "$CWD" | shasum | cut -c1-12)}.done"
 [ -f "$SENTINEL" ] && exit 0
 
+# stdin text -> Stop additionalContext JSON (json.dumps escapes quotes/newlines/backticks from config).
+# The text carries harness.json values and harness-config errors into model context: C0/C1 control
+# chars (bar \n, \t) are stripped and it is capped at 2000 chars. The sentinel is set only once the JSON
+# exists (a failed emit cannot swallow the nudge), and nothing prints unless the sentinel was written
+# (an unwritable TMPDIR would otherwise continue the turn on every stop).
+emit() {
+  local out
+  out=$(python3 -c 'import sys,json,re
+t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", sys.stdin.read())
+if len(t) > 2000: t = t[:2000] + "\u2026"
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": t}}))' 2>/dev/null) || out=''
+  [ -n "$out" ] || return 0
+  touch "$SENTINEL" 2>/dev/null || return 0
+  printf '%s\n' "$out"
+}
+
 here="$(cd "$(dirname "$0")" && pwd)"
 cfg=$("$here/../bin/harness-config" sh trunk retro.paths contextSource 2>&1)
 case $? in
   0) eval "$cfg" ;;
   3) exit 0 ;;
-  *) echo "[retro] WARNING: $cfg"; exit 0 ;;
+  *) printf '[retro] WARNING: %s\n' "$cfg" | emit; exit 0 ;;
 esac
 
 # Did this branch actually change retro.paths? (committed vs the trunk, or uncommitted in the tree)
@@ -40,13 +64,12 @@ CHANGED=$(git -C "$CWD" diff --name-only "$HC_trunk...HEAD" -- $HC_retro_paths 2
 set +f
 [ -z "$CHANGED" ] && exit 0
 
-touch "$SENTINEL" 2>/dev/null || true
-cat <<EOF
+emit <<EOF
 [retro] Session touched $HC_retro_paths. Before you wrap: did anything durable surface — a gotcha a future
 agent must read before editing, a "don't do X here", a non-obvious invariant? If so, capture it now
 so it isn't lost:
   • a constraint/gotcha → \`$HC_contextSource\` "Known Issues / Watch Out For" (the pipeline reads it)
   • a cross-session fact worth remembering → file-based memory
-Skip if nothing durable came up. Non-blocking reminder.
+Skip if nothing durable came up. Non-blocking: this reminder appears once per session.
 EOF
 exit 0

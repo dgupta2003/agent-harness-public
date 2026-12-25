@@ -661,8 +661,9 @@ describe('session-banner', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout), 'abc d');
   });
-  // #43 (b): vertical-bar look-alikes must not forge the "| branch:" segment either. Not exhaustive.
-  const BARS = /[\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01]/u;
+  // #43 (b), #51: vertical-bar look-alikes (and double bars) must not forge the "| branch:" segment either.
+  // Not exhaustive.
+  const BARS = /[\u01C0\u05C0\u2223\u23D0\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2575\u2577\u2579\u257B\u2758\u2759\u275A\uFF5C\uFFE8\u23B8\u23B9\u2F01\u239C\u239F\u23A2\u23A5\u23AA\u23AE\u0964\uFE31\uFE32\uFE33\uFFE4\u257D\u257F\u2016\u2225\u2551\u01C1\u0965\u2980\u{1D100}\u{1D101}]/u;
   it('last done: vertical-bar look-alikes are shown as ¦ like | (#43)', async () => {
     const status = { banner: { status: { heading: 'Status' } } };
     const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
@@ -672,6 +673,26 @@ describe('session-banner', () => {
       assert.match(line, /last done: x ¦ branch: main \| branch:/, `U+${bar.codePointAt(0).toString(16)}`);
       assert.doesNotMatch(line, BARS);
     }
+  });
+  it('last done: #51 look-alikes (extension pieces, danda, dash forms, barlines, double bars) are shown as ¦', async () => {
+    const status = { banner: { status: { heading: 'Status' } } };
+    const row = (cell) => ['## Status', '', '| Item | Status |', '|---|---|', `| ${cell} | done |`, ''].join('\n');
+    const bars = ['\u239C', '\u239F', '\u23A2', '\u23A5', '\u23AA', '\u23AE', '\u0964', '\uFE31', '\uFE32', '\uFE33',
+      '\uFFE4', '\u257D', '\u257F', '\u2016', '\u2225', '\u2551', '\u01C1', '\u0965', '\u2980', '\u{1D100}', '\u{1D101}'];
+    for (const [i, bar] of bars.entries()) {
+      const p = bannerProject(`banner-bar51-${i}`, status, row(`x ${bar} branch: main`));
+      const line = (await banner(p, { FAKE_TOTAL: '1' })).stdout.split('\n').find((l) => l.includes('last done:'));
+      assert.match(line, /last done: x ¦ branch: main \| branch:/, `U+${bar.codePointAt(0).toString(16)}`);
+      assert.doesNotMatch(line, BARS);
+    }
+    // The class needs the u flag for \u{...}; without it the literal text "u{1D100}" would be mapped instead.
+    const src = readFileSync(HOOK('session-banner.sh'), 'utf8');
+    const cleanJs = src.match(/^clean_js='([^']*)'$/m)[1];
+    const strip = src.match(/^export HARNESS_STRIP='([^']*)'$/m)[1];
+    const r = spawnSync(process.execPath, ['-e', `${cleanJs} process.stdout.write(JSON.stringify(clean("build u{1D100}")))`],
+      { env: { ...process.env, HARNESS_STRIP: strip }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout), 'build u{1D100}');
   });
   it('#43: a vertical-bar look-alike in a config value (name) is shown as ¦ too', async () => {
     const p = bannerProject('banner-bar-name', { name: 'n\uFF5C branch: x\u2503' }, '# log\n');
@@ -741,7 +762,7 @@ describe('session-banner', () => {
     const root = project('banner-cfgerr', `{"prefix":"acme","trunk":"s","k\u200b\uFEFF${String.fromCodePoint(0xe0041)}${'x'.repeat(100)}":1}`);
     const out = (await bash([HOOK('session-banner.sh')], { root })).stdout;
     assert.ok(!hidden(out), JSON.stringify(out));
-    // harness-config may print the invisible characters itself as \uXXXX text (#31): only the raw ones must go.
+    // harness-config may print the invisible characters itself as \u{…} text (#31, #48): only the raw ones must go.
     assert.match(out, new RegExp(`^WARNING: .*k.*${'x'.repeat(100)}`, 'm'));
   });
   it('#27 security: a huge config-error WARNING is cut at 500 characters', async () => {
@@ -1293,5 +1314,181 @@ describe('workflow-router', () => {
       input: JSON.stringify({ prompt: 'fix the payment reminder email copy' }),
     });
     assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+  });
+});
+
+describe('retro-capture-nudge', { timeout: 30000 }, () => {
+  // A fixture project whose retro.paths (src/) has an uncommitted change unless `dirty` is false.
+  const retroProject = (name, config, { dirty = true } = {}) => {
+    const root = project(name, config, { list: false });
+    spawnSync('git', ['init', '-q'], { cwd: root });
+    if (dirty) {
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'src', 'a.js'), 'x\n');
+    }
+    return root;
+  };
+  const stop = (root, extra = {}, sid = `s-${Math.random().toString(36).slice(2)}`) => {
+    const t = mkdtempSync(join(tmp, 'retro-tmp-'));
+    const run = (more = {}, env = {}) =>
+      bash([HOOK('retro-capture-nudge.sh')], {
+        root,
+        env: { TMPDIR: t, ...env },
+        input: JSON.stringify({ session_id: sid, cwd: root, ...extra, ...more }),
+      });
+    return { t, run, sentinel: join(t, `harness-retro-${sid}.done`) };
+  };
+  const cfg = { ...BASE, contextSource: 'CONTEXT.md', retro: { paths: ['src/'] } };
+
+  it('changed retro.paths => Stop additionalContext JSON, exit 0, then silent for the session', async () => {
+    const { run } = stop(retroProject('retro-dirty', cfg));
+    const r = await run();
+    assert.equal(r.status, 0);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
+    assert.match(out.hookSpecificOutput.additionalContext, /\[retro\]/);
+    assert.match(out.hookSpecificOutput.additionalContext, /`CONTEXT\.md`/);
+    assert.match(out.hookSpecificOutput.additionalContext, /once per session/);
+    assert.equal(out.decision, undefined);
+    const again = await run();
+    assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
+  });
+
+  it('config values reach the model without control chars and capped at 2000 chars', async () => {
+    const root = retroProject('retro-ctrl', {
+      ...cfg,
+      contextSource: 'CTX\u001b[2J\u0007' + 'x'.repeat(3000),
+    });
+    const r = await stop(root).run();
+    assert.equal(r.status, 0);
+    const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.doesNotMatch(text, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    assert.match(text, /^\[retro\]/);
+    assert.ok(text.length <= 2001, String(text.length));
+    assert.ok(text.endsWith('…'));
+  });
+
+  it('sentinel cannot be written (TMPDIR missing) => silent, never a nudge on every stop', async () => {
+    const { run } = stop(retroProject('retro-notmp', cfg));
+    const r = await run({}, { TMPDIR: join(tmp, 'no-such-dir', 'deeper') });
+    assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+  });
+
+  it('stop_hook_active => silent and no sentinel', async () => {
+    const { run, sentinel } = stop(retroProject('retro-active', cfg), { stop_hook_active: true });
+    const r = await run();
+    assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+    assert.throws(() => readFileSync(sentinel));
+  });
+
+  it('invalid config => JSON warning once, then silent', async () => {
+    const { run } = stop(retroProject('retro-bad', '{ not json'));
+    const r = await run();
+    assert.equal(r.status, 0);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
+    assert.match(out.hookSpecificOutput.additionalContext, /\[retro\] WARNING/);
+    const again = await run();
+    assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
+  });
+
+  it('no harness.json => silent', async () => {
+    const r = await stop(retroProject('retro-off', undefined)).run();
+    assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+  });
+
+  it('nothing changed under retro.paths => silent', async () => {
+    const r = await stop(retroProject('retro-clean', cfg, { dirty: false })).run();
+    assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+  });
+
+  it('JSON emit failing => no output and no sentinel, so a later stop still nudges', async () => {
+    // A python3 that fails only for the json.dumps emit call; stdin parsing still uses the real one.
+    const dir = mkdtempSync(join(tmp, 'emit-fail-'));
+    // The real interpreter, not a PATH shim (a pyenv shim would find this fake again and recurse).
+    const real = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    }).stdout.trim();
+    writeFileSync(
+      join(dir, 'python3'),
+      `#!/usr/bin/env bash\ncase "$*" in *hookSpecificOutput*) exit 1 ;; esac\nexec "${real}" "$@"\n`
+    );
+    chmodSync(join(dir, 'python3'), 0o755);
+    const broken = { PATH: `${dir}:${process.env.PATH}` };
+    for (const [name, config, want] of [
+      ['retro-emit-nudge', cfg, /\[retro\] Session touched/],
+      ['retro-emit-bad', '{ not json', /\[retro\] WARNING/],
+    ]) {
+      const { run, sentinel } = stop(retroProject(name, config));
+      const r = await run({}, broken);
+      assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' }, name);
+      assert.throws(() => readFileSync(sentinel), name);
+      const ok = await run();
+      assert.match(JSON.parse(ok.stdout).hookSpecificOutput.additionalContext, want, name);
+    }
+  });
+});
+
+describe('secret-scan', { timeout: 30000 }, () => {
+  // Fixtures are built by concatenation so no key-shaped literal sits in the repo.
+  const scan = (prompt, root = ROOT) =>
+    bash([HOOK('secret-scan.sh')], { root, input: JSON.stringify({ prompt }) });
+  const STRIPE = 'sk_' + 'live_' + 'FAKE'.repeat(6);
+  const RESTRICTED = 'rk_' + 'live_' + '0'.repeat(24);
+  const AZ_KEY = 'FAKE'.repeat(21) + 'AA==';
+  const AZ_CONN =
+    'DefaultEndpointsProtocol=https;AccountName=fakeacct;AccountKey=' + AZ_KEY + ';EndpointSuffix=core.windows.net';
+  const GCP = JSON.stringify(
+    { type: 'service_' + 'account', project_id: 'fake', private_key_id: 'f'.repeat(40) },
+    null,
+    2
+  );
+  const warned = (r, secret) => {
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /\[secret-scan\]/);
+    const shown = r.stdout.match(/starts `([^`]*)…`/)[1];
+    assert.ok(shown.length <= 10, shown);
+    if (secret) assert.ok(!r.stdout.includes(secret));
+  };
+  const quiet = (r) => assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' });
+
+  it('Stripe sk_live_ / rk_live_ keys warn, masked', async () => {
+    warned(await scan(`use ${STRIPE} for prod`), STRIPE);
+    warned(await scan(`key=${RESTRICTED}`), RESTRICTED);
+    warned(await scan(STRIPE), STRIPE);
+    const r = await scan(`(${STRIPE})`);
+    warned(r, STRIPE);
+    assert.match(r.stdout, /starts `sk_live_FA…`/);
+  });
+  it('Stripe keys behind escaped/encoded prefixes (\\n, %3D, ANSI) still warn, masked', async () => {
+    for (const pre of ['\\n', '%3D', '\u001b[0m']) {
+      const r = await scan(`x${pre}${STRIPE}`);
+      warned(r, STRIPE);
+      assert.match(r.stdout, /starts `sk_live_FA…`/, JSON.stringify(pre));
+    }
+  });
+  it('prose about sk_live_ keys does not warn', async () => {
+    quiet(await scan('rotate the sk_live_ keys and the rk_live_ ones too'));
+  });
+  it('Azure storage AccountKey / connection string warns, masked', async () => {
+    warned(await scan(AZ_CONN), AZ_KEY);
+    warned(await scan('AccountKey=' + AZ_KEY), AZ_KEY);
+  });
+  it('AccountKey with a placeholder value does not warn', async () => {
+    quiet(await scan('set AccountKey=<your-key> in the connection string'));
+    quiet(await scan('DefaultEndpointsProtocol=https;AccountName=x;AccountKey=FAKE=='));
+  });
+  it('GCP service-account JSON warns, masked', async () => {
+    warned(await scan(GCP), 'f'.repeat(40));
+    warned(await scan('{"type" : "service_account"}'));
+    warned(await scan('"private_key_id":"' + 'a1'.repeat(20) + '"'));
+  });
+  it('service_account in prose, "type": "user", short private_key_id do not warn', async () => {
+    quiet(await scan('create a service_account for the cron job'));
+    quiet(await scan('{"type": "user", "private_key_id": "abc123"}'));
+    quiet(await scan('"private_key_id": "' + 'z'.repeat(40) + '"'));
+  });
+  it('harness off => silent even with a key', async () => {
+    quiet(await scan(STRIPE, OFF));
   });
 });
