@@ -183,6 +183,14 @@ for (const bad of ['--lanes=0', '--lanes=1.5', '--lanes=x', '--disk-per-lane=abc
   });
 }
 
+for (const bad of ['constructor=1', '__proto__=1', 'toString=1', 'hasOwnProperty=1']) {
+  test(`inherited Object property ${bad} is an unknown flag, exit 64`, () => {
+    const r = preflight([bad], { meminfo: meminfo(4 * GB_KB) });
+    assert.equal(r.status, 64, r.stderr);
+    assert.match(r.stderr, /unknown flag/);
+  });
+}
+
 test('--self-check passes', () => {
   const r = spawnSync(process.execPath, [TOOL, '--self-check'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -222,12 +230,17 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /`warn lanes: N planned, M recommended`/);
   assert.match(sec, /- disk: (?:(?!- memory:).)*Unreadable: `warn`/);
   assert.match(sec, /floored at 0/);
-  assert.match(sec, /no check readable[^.]*`--lanes`/);
+  assert.match(sec, /no check readable and no `--max-sessions` ceiling[^.]*`--lanes`/);
   assert.doesNotMatch(sec, /Never a `fail`/);
   assert.match(sec, /`recommended lanes` is the smallest of[^.]*when `--max-sessions` is set[^.]*claude/);
   assert.match(sec, /`MemAvailable` from `\$HARNESS_MEMINFO` \(default `\/proc\/meminfo`\) when readable/);
   assert.match(sec, /without `MemAvailable`[^.]*`warn`[^.]*no `vm_stat` fallback/);
   assert.match(sec, /`ps` failing: `warn`, or `fail` and 0 lanes when `--max-sessions` is set/);
+});
+
+test('harness-preflight header: --lanes only when nothing is readable and no --max-sessions ceiling', () => {
+  const s = flat('plugins/harness/bin/harness-preflight');
+  assert.match(s.slice(0, s.indexOf('import ')), /none readable and no --max-sessions: --lanes/);
 });
 
 test('harness-worktree-gc --check-free comment does not call itself the pre-fan-out gate', () => {
