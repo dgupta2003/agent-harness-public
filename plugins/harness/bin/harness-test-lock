@@ -9,15 +9,21 @@
 # --slot <name>: separate locks, e.g. `--slot build`, so a build and a test run never block each other.
 #   Default `test` (the lock path below); any other slot locks "<path>.<name>". Names: [a-z0-9-] only.
 # --max-hold <minutes> (default: env HARNESS_TEST_LOCK_MAX_HOLD; off when unset or empty): when the run
-#   exceeds it, its process group gets TERM, then KILL 2 s later, the lock is released and the exit code is
-#   124 (a wrapped `timeout` can also exit 124; the stderr "exceeded --max-hold" line tells them apart).
+#   exceeds it, its process group gets TERM, then KILL after the grace, the lock is released and the exit code
+#   is 124 (a wrapped `timeout` can also exit 124; the stderr "exceeded --max-hold" line tells them apart).
+#   More than 525600 minutes (a year) is refused.
+# Grace: max(1, 4 - depth) s. A max-hold wrapper exports HARNESS_TEST_LOCK_DEPTH=depth+1 to its command (default
+#   0; non-digits count as 0), so a nested max-hold wrapper kills its own group before the outer KILL lands.
+#   ponytail: from depth 3 on every level gets 1 s, so a fourth nested level can lose its command to the outer
+#   KILL; pass the depth through a pid tree walk if anything nests that deep.
 #   With max-hold the command runs in its own process group with no terminal input (stdin is /dev/null when
 #   it is a tty), so a kill -9 of the wrapper's group no longer reaches it; max-hold still bounds it.
 #   ponytail: a command that moves itself to another process group or session escapes the group kill.
-# With max-hold, HUP/INT/QUIT/TERM to the wrapper are forwarded to the command's group (TERM, up to 2 s, KILL);
+# With max-hold, HUP/INT/QUIT/TERM to the wrapper are forwarded to the command's group (TERM, grace, KILL);
 #   the wrapper then exits 129/130/131/143.
 # A bad --slot or --max-hold exits 64 before taking the lock.
-# While waiting, prints the holder's pid, age and command once, then every 60 s.
+# While waiting, prints the holder's pid, age and program name (with up to 2 leading flags, e.g. `node --test`)
+#   once, then every 60 s; never its arguments. Non-printable and non-ASCII bytes show as `?`.
 #
 # Lock: a directory at $HARNESS_TEST_LOCK, default "${TMPDIR:-/tmp}/harness.testlock", whose pid file
 # holds THIS process's pid (alive for the whole run). The pid file is the lock: bash noclobber creates it
@@ -30,7 +36,29 @@
 # the new live lock (a microsecond window); a real fix needs flock(1), which macOS lacks. No rm -rf.
 set -uo pipefail
 
+# Program name and up to 2 pure leading flags of the command a harness-test-lock argv (ps args) wraps;
+# the first word's basename when no harness-test-lock word is found. Word splitting is ps's: best effort.
+_tl_prog() {
+  LC_ALL=C awk '{
+    for (i = 1; i <= NF; i++) { n = $i; sub(/.*\//, "", n); if (n == "harness-test-lock") break }
+    if (i > NF) { n = $1; sub(/.*\//, "", n); print n; exit }
+    for (i++; i <= NF; ) {
+      if ($i == "--slot" || $i == "--max-hold") i += 2
+      else if ($i == "--") { i++; break }
+      else break
+    }
+    if (i > NF) exit
+    n = $i; sub(/.*\//, "", n); out = n
+    for (k = 1; k <= 2 && i + k <= NF && $(i + k) ~ /^-[A-Za-z0-9-]+$/; k++) out = out " " $(i + k)
+    print out; exit
+  }'
+}
+
 if [ "${1:-}" = --self-check ]; then
+  unset HARNESS_TEST_LOCK_MAX_HOLD HARNESS_TEST_LOCK_DEPTH
+  [ "$(echo 'bash /a/harness-test-lock --max-hold 5 -- /usr/bin/node --test -x secret' | _tl_prog)" = 'node --test -x' ] &&
+    [ "$(echo '/usr/local/bin/vitest run secret' | _tl_prog)" = 'vitest' ] ||
+    { echo "self-check: holder program name wrong" >&2; exit 1; }
   t=$(mktemp -d) || exit 1
   L="$t/l"
   HARNESS_TEST_LOCK="$L" "$0" bash -c 'test -d "$HARNESS_TEST_LOCK" && test "$(cat "$HARNESS_TEST_LOCK/pid")" = "$PPID"' \
@@ -68,10 +96,20 @@ case "$_tl_slot" in
 esac
 _tl_secs=''
 if [ -n "$_tl_mh" ] || [ -n "$_tl_mh_flag" ]; then
-  _tl_secs=$(awk -v m="$_tl_mh" 'BEGIN { if (m !~ /^[0-9]+(\.[0-9]+)?$/) exit 1; s = m * 60; c = int(s); if (c < s) c++; print c }')
+  _tl_secs=$(awk -v m="$_tl_mh" 'BEGIN {
+    if (m !~ /^[0-9]+(\.[0-9]+)?$/ || m + 0 > 525600) exit 1
+    s = m * 60; c = int(s); if (c < s) c++; print c }')
   [ -n "$_tl_secs" ] && [ "$_tl_secs" -ge 1 ] 2>/dev/null ||
-    { echo "harness-test-lock: bad --max-hold '$_tl_mh' (minutes, at least 1 s)" >&2; exit 64; }
+    { echo "harness-test-lock: bad --max-hold '$_tl_mh' (minutes, at least 1 s, at most 525600)" >&2; exit 64; }
 fi
+_tl_depth="${HARNESS_TEST_LOCK_DEPTH:-0}"
+case "$_tl_depth" in
+  '' | *[!0123456789]*) _tl_depth='0' ;;
+  ????*) _tl_depth='999' ;;
+esac
+_tl_depth=$((10#$_tl_depth))
+_tl_grace=$((4 - _tl_depth))
+[ "$_tl_grace" -ge 1 ] || _tl_grace='1'
 
 L="${HARNESS_TEST_LOCK:-${TMPDIR:-/tmp}/harness.testlock}"
 L="${L%/}"
@@ -87,7 +125,7 @@ until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; d
     mv "$L" "$L.stale.$$" 2>/dev/null && { rm -f "$L.stale.$$/pid"; rmdir "$L.stale.$$" 2>/dev/null; }
   else
     if [ $((waited % 60)) = 0 ]; then
-      _tl_cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | LC_ALL=C tr -c '[:print:]\n' '?' | cut -c 1-200)
+      _tl_cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | LC_ALL=C tr -c '[:print:]\n' '?' | _tl_prog | cut -c 1-200)
       _tl_m=$(date -r "$L/pid" +%s 2>/dev/null) && _tl_a=$(($(date +%s) - _tl_m)) || _tl_a=''
       if [ -z "$_tl_a" ]; then _tl_a='?'
       elif [ "$_tl_a" -lt 60 ]; then _tl_a="${_tl_a}s"
@@ -112,14 +150,15 @@ trap 'exit 143' TERM
 
 # max-hold: command and watchdog each lead their own process group (set -m), so one kill reaches the
 # whole command tree. The flag file lives outside the lock dir: older copies rmdir it and need it empty.
-# Signals to the wrapper do not reach that group, so each one is forwarded: TERM, up to 2 s grace, KILL.
+# Signals to the wrapper do not reach that group, so each one is forwarded: TERM, up to the grace, KILL.
+# Only this mode exports the depth: a default-mode wrapper shares its caller's group and grace.
 _tl_flag=$(mktemp "${TMPDIR:-/tmp}/harness-test-lock.XXXXXX") || exit 1
 _tl_stop() {
   trap '' INT TERM HUP QUIT
   if [ -n "$_tl_child" ]; then
     kill -TERM -- -"$_tl_child" 2>/dev/null
     _tl_i=0
-    while [ "$_tl_i" -lt 20 ] && kill -0 -- -"$_tl_child" 2>/dev/null; do sleep 0.1; _tl_i=$((_tl_i + 1)); done
+    while [ "$_tl_i" -lt $((_tl_grace * 10)) ] && kill -0 -- -"$_tl_child" 2>/dev/null; do sleep 0.1; _tl_i=$((_tl_i + 1)); done
     kill -KILL -- -"$_tl_child" 2>/dev/null
   fi
   exit "$1"
@@ -129,9 +168,11 @@ trap '_tl_stop 130' INT
 trap '_tl_stop 131' QUIT
 trap '_tl_stop 143' TERM
 set -m
-if [ -t 0 ]; then "$@" </dev/null & else "$@" & fi
+if [ -t 0 ]; then HARNESS_TEST_LOCK_DEPTH=$((_tl_depth + 1)) "$@" </dev/null &
+else HARNESS_TEST_LOCK_DEPTH=$((_tl_depth + 1)) "$@" & fi
 _tl_child=$!
-( sleep "$_tl_secs"; echo 1 > "$_tl_flag"; kill -TERM -- -"$_tl_child" 2>/dev/null; sleep 2; kill -KILL -- -"$_tl_child" 2>/dev/null ) >/dev/null 2>&1 &
+( sleep "$_tl_secs" || exit; echo 1 > "$_tl_flag"; kill -TERM -- -"$_tl_child" 2>/dev/null
+  sleep "$_tl_grace"; kill -KILL -- -"$_tl_child" 2>/dev/null ) >/dev/null 2>&1 &
 _tl_wd=$!
 set +m
 wait "$_tl_child"; _tl_rc=$?
