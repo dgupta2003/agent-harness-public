@@ -134,7 +134,20 @@ test('--max-sessions headroom (ceiling minus claude) caps the recommendation and
 test('ps failing warns, exit 0', () => {
   const r = preflight(LOOSE, { meminfo: meminfo(4 * GB_KB), psExit: 1 });
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, /^warn sessions: /m);
+  assert.match(r.stdout, /^warn sessions: unknown \(ps failed\)$/m);
+  assert.doesNotMatch(r.stdout, /^fail /m);
+});
+
+test('ps failing with --max-sessions set fails sessions and recommends 0 lanes, exit 2', () => {
+  const r = preflight([...LOOSE, '--max-sessions=1'], { meminfo: meminfo(4 * GB_KB), psExit: 1 });
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stdout, /^fail sessions: unknown \(ps failed\), max 1 claude$/m);
+  assert.match(r.stdout, /^recommended lanes: 0$/m);
+});
+
+test('bin header: ps failing warns, or fails when --max-sessions is set', () => {
+  const s = readFileSync(TOOL, 'utf8').split('\n').slice(0, 20).join(' ').replace(/\s+/g, ' ');
+  assert.match(s, /ps failing: warn, or fail \(0 lanes\) when --max-sessions is set/);
 });
 
 test('unknown memory source warns and is left out of the recommendation, exit 0', () => {
@@ -192,6 +205,8 @@ test('fanout §1 Preflight runs harness-preflight, not --check-free alone', () =
   assert.match(p1, /at most the `recommended lanes`[^.]*whatever the exit code/);
   assert.match(p1, /`warn lanes:`/);
   assert.doesNotMatch(p1, /--check-free/);
+  // One bullet: the stop rule sits in the harness-preflight bullet, before the next checkbox.
+  assert.match(p1, /harness-preflight --lanes=<lanes>(?:(?!- \[ \]).)*no `recommended lanes` line[^.]*64[^.]*stop: do not fan out/);
 });
 
 test('plugin README documents harness-preflight in its own section after the Contract', () => {
@@ -212,6 +227,7 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /`recommended lanes` is the smallest of[^.]*when `--max-sessions` is set[^.]*claude/);
   assert.match(sec, /`MemAvailable` from `\$HARNESS_MEMINFO` \(default `\/proc\/meminfo`\) when readable/);
   assert.match(sec, /without `MemAvailable`[^.]*`warn`[^.]*no `vm_stat` fallback/);
+  assert.match(sec, /`ps` failing: `warn`, or `fail` and 0 lanes when `--max-sessions` is set/);
 });
 
 test('harness-worktree-gc --check-free comment does not call itself the pre-fan-out gate', () => {
