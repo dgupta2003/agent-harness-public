@@ -12,18 +12,18 @@
 #   exceeds it, its process group gets TERM, then KILL after the grace, the lock is released and the exit code
 #   is 124 (a wrapped `timeout` can also exit 124; the stderr "exceeded --max-hold" line tells them apart).
 #   More than 525600 minutes (a year) is refused.
+# With max-hold the command runs in its own process group with no terminal input (stdin is /dev/null when
+#   it is a tty), so a kill -9 of the wrapper's group no longer reaches it; max-hold still bounds it.
+#   ponytail: a command that moves itself to another process group or session escapes the group kill.
 # Grace: max(1, 4 - depth) s. A max-hold wrapper exports HARNESS_TEST_LOCK_DEPTH=depth+1 to its command (default
 #   0; non-digits count as 0), so a nested max-hold wrapper kills its own group before the outer KILL lands.
 #   ponytail: from depth 3 on every level gets 1 s, so a fourth nested level can lose its command to the outer
 #   KILL; pass the depth through a pid tree walk if anything nests that deep.
-#   With max-hold the command runs in its own process group with no terminal input (stdin is /dev/null when
-#   it is a tty), so a kill -9 of the wrapper's group no longer reaches it; max-hold still bounds it.
-#   ponytail: a command that moves itself to another process group or session escapes the group kill.
 # With max-hold, HUP/INT/QUIT/TERM to the wrapper are forwarded to the command's group (TERM, grace, KILL);
 #   the wrapper then exits 129/130/131/143.
 # A bad --slot or --max-hold exits 64 before taking the lock.
-# While waiting, prints the holder's pid, age and program name (with up to 2 leading flags, e.g. `node --test`)
-#   once, then every 60 s; never its arguments. Non-printable and non-ASCII bytes show as `?`.
+# While waiting, prints the holder's pid, age and the basename of the program it wraps (e.g. `node`) once,
+#   then every 60 s; no flags or arguments. Non-printable and non-ASCII bytes show as `?`.
 #
 # Lock: a directory at $HARNESS_TEST_LOCK, default "${TMPDIR:-/tmp}/harness.testlock", whose pid file
 # holds THIS process's pid (alive for the whole run). The pid file is the lock: bash noclobber creates it
@@ -36,7 +36,7 @@
 # the new live lock (a microsecond window); a real fix needs flock(1), which macOS lacks. No rm -rf.
 set -uo pipefail
 
-# Program name and up to 2 pure leading flags of the command a harness-test-lock argv (ps args) wraps;
+# Basename of the program a harness-test-lock argv (ps args) wraps, no flags or arguments;
 # the first word's basename when no harness-test-lock word is found. Word splitting is ps's: best effort.
 _tl_prog() {
   LC_ALL=C awk '{
@@ -48,15 +48,13 @@ _tl_prog() {
       else break
     }
     if (i > NF) exit
-    n = $i; sub(/.*\//, "", n); out = n
-    for (k = 1; k <= 2 && i + k <= NF && $(i + k) ~ /^-[A-Za-z0-9-]+$/; k++) out = out " " $(i + k)
-    print out; exit
+    n = $i; sub(/.*\//, "", n); print n; exit
   }'
 }
 
 if [ "${1:-}" = --self-check ]; then
   unset HARNESS_TEST_LOCK_MAX_HOLD HARNESS_TEST_LOCK_DEPTH
-  [ "$(echo 'bash /a/harness-test-lock --max-hold 5 -- /usr/bin/node --test -x secret' | _tl_prog)" = 'node --test -x' ] &&
+  [ "$(echo 'bash /a/harness-test-lock --max-hold 5 -- /usr/bin/node --test -x secret' | _tl_prog)" = 'node' ] &&
     [ "$(echo '/usr/local/bin/vitest run secret' | _tl_prog)" = 'vitest' ] ||
     { echo "self-check: holder program name wrong" >&2; exit 1; }
   t=$(mktemp -d) || exit 1

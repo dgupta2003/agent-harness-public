@@ -107,8 +107,8 @@ command, releases, and exits with the command's code.
   cleans up before the outer KILL. The command then runs in its own process group with no terminal input; HUP,
   INT, QUIT or TERM to the wrapper is forwarded the same way before it exits. An explicit empty `--max-hold ''` and
   more than 525600 minutes (a year) are refused.
-- While waiting it prints the holder's pid, age and program name with up to 2 leading flags (e.g. `node --test`)
-  once, then every 60 s; never the arguments. Non-printable and non-ASCII bytes show as `?`.
+- While waiting it prints the holder's pid, age and the basename of the program it wraps (e.g. `node`), no flags
+  or arguments, once, then every 60 s. Non-printable and non-ASCII bytes show as `?`.
 - Exit codes: 124 max-hold exceeded (stderr says so; a wrapped `timeout` can also exit 124), 73 lock path is not a
   directory, 64 usage or a bad `--slot` / `--max-hold`; with max-hold, a signalled wrapper exits 129 (HUP), 130 (INT),
   131 (QUIT) or 143 (TERM) after killing the command's group.
