@@ -15,7 +15,7 @@
 # bail-out stays as a guard should another Stop hook continue the turn.
 set -uo pipefail
 INPUT=$(cat 2>/dev/null || true)
-# Already continuing because of a Stop hook: say nothing, or we would loop.
+# Another Stop hook already continued the turn: stay silent this time (a later stop can still nudge).
 ACTIVE=$(printf '%s' "$INPUT" | python3 -c "import sys,json
 try: print(json.load(sys.stdin).get('stop_hook_active') is True)
 except Exception: pass" 2>/dev/null || true)
@@ -67,8 +67,8 @@ set +f
 
 emit <<EOF
 [retro] Session touched $HC_retro_paths. Before you wrap: did anything durable surface — a gotcha a future
-agent must read before editing, a "don't do X here", a non-obvious invariant? If so, capture it now
-so it isn't lost:
+agent must read before editing, a "don't do X here", a non-obvious invariant? If so, ask Claude to capture
+it now so it isn't lost:
   • a constraint/gotcha → \`$HC_contextSource\` "Known Issues / Watch Out For" (the pipeline reads it)
   • a cross-session fact worth remembering → file-based memory
 Skip if nothing durable came up. Non-blocking: this reminder appears once per session.
