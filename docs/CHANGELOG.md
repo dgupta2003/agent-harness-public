@@ -41,7 +41,8 @@ external review and the wave that followed it.
   stdout that reached no one). They never continue the turn, so a `claude -p` session's final result stays the
   task's own answer; Claude itself does not see the nudge, so ask it to capture what the nudge names. Once per
   session; control characters other than tab and newline are stripped and the text is cut after 2000 characters
-  (then `…`). In plain-text `claude -p` output the message may show nowhere. (#67, #83)
+  (then `…`). In headless `claude -p` it shows nowhere (stream-json carries it as an informational event) but
+  still uses up that session's nudge. (#67, #83)
 - `secret-scan` warns on Stripe `sk_live_`/`rk_live_`, Azure `AccountKey=` and GCP service-account JSON. It
   scans typed prompts only and only warns; words such as `disk_live_…` may warn. (#67)
 - `/harness:code-review`: reviewers do not report whether a file is a gate change; only the orchestrator
@@ -74,7 +75,8 @@ external review and the wave that followed it.
 **Known limitations** (open issues)
 - Verified live on Claude Code 2.1.325: a hung (timed-out) or crashed `guard-write` blocks the Write and a
   healthy one allows it; the retro nudge leaves a `claude -p` result intact. Not verified: what versions before
-  2.1.295 do with `onFailure`, and `/reload-plugins` clearing a vanished-folder lockout.
+  2.1.295 do with `onFailure`, `/reload-plugins` clearing a vanished-folder lockout, and how the interactive
+  terminal shows the nudge (`systemMessage` is documented as shown to the user).
 - `harness-audit` checks `guard-write`'s `Edit` and `Write` wiring only, not NotebookEdit or `onFailure` (#77).
 - A fake `python3` earlier on Claude Code's `PATH` can still answer for `guard-write` and `merge-gate`
   (accepted: writing into a `PATH` folder already means arbitrary code execution). `retro-capture-nudge`,
