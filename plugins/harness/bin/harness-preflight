@@ -9,7 +9,8 @@
 //             (free + inactive + speculative pages); fail if < lanes x --mem-per-lane; unknown: warn
 //   load      1-min load average / CPU count; fail if > --max-load; unknown: warn
 //   sessions  running `claude` and `node` (or titled `node (x)`) processes, this one left out; fail if
-//             claude > --max-sessions (unset: count only); ps failing: warn
+//             claude > --max-sessions (unset: count only); ps failing: warn, or fail (0 lanes) when
+//             --max-sessions is set
 //
 // recommended lanes: the smallest of disk / --disk-per-lane, memory / --mem-per-lane, CPUs x --max-load
 // minus the load and, when --max-sessions is set, --max-sessions minus the running claude (each lane adds
@@ -116,8 +117,14 @@ export function evaluate(o, m) {
       `${ratio.toFixed(2)} per CPU, max ${o.maxLoad}`);
     cands.push(Math.max(0, Math.floor(m.cpus * o.maxLoad - m.load)));
   }
-  if (m.sessions == null) lines.push(`warn sessions: unknown (${m.sessionsWhy})`);
-  else {
+  if (m.sessions == null) {
+    // With a ceiling set, an unknown count could be over it: fail closed.
+    if (o.maxSessions == null) lines.push(`warn sessions: unknown (${m.sessionsWhy})`);
+    else {
+      lines.push(`fail sessions: unknown (${m.sessionsWhy}), max ${o.maxSessions} claude`);
+      cands.push(0);
+    }
+  } else {
     const { claude, node } = m.sessions;
     const over = o.maxSessions != null && claude > o.maxSessions;
     lines.push(`${over ? 'fail' : 'ok'} sessions: ${claude} claude, ${node} node` +
@@ -175,6 +182,9 @@ if (args.length === 1 && args[0] === '--self-check') {
   const unk = e({}, { memGb: null, memWhy: 'x', load: null, loadWhy: 'y', sessions: null, sessionsWhy: 'z' });
   ok(unk.code === 0 && unk.lines.includes('warn memory: unknown (x)') && unk.lines.at(-1) === 'recommended lanes: 50',
     'unknowns warn and leave the recommendation');
+  const unkS = e({ maxSessions: 9 }, { sessions: null, sessionsWhy: 'ps failed' });
+  ok(unkS.code === 2 && unkS.lines.includes('fail sessions: unknown (ps failed), max 9 claude') &&
+    unkS.lines.at(-1) === 'recommended lanes: 0', 'unknown sessions under a ceiling fail closed');
   console.info('harness-preflight self-check OK');
   process.exit(0);
 }

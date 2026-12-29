@@ -24,7 +24,8 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
 - [ ] `harness-worktree-gc --apply`
 - [ ] `harness-preflight --lanes=<lanes>`, run from the main checkout (disk is measured on the current
       directory's filesystem). Fan out at most the `recommended lanes` it prints, whatever the exit code
-      (exit 2: a floor failed, see its `fail` lines; a `warn lanes:` line also means fewer).
+      (exit 2: a floor failed, see its `fail` lines; a `warn lanes:` line also means fewer). If it prints
+      no `recommended lanes` line (bad flag, exit 64; a crash; command not found), stop: do not fan out.
 - [ ] Any CI or emulator preconditions from `.claude/rules/task.md` hold (e.g. no CI run in progress
       when CI shares this machine).
 

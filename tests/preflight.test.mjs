@@ -146,7 +146,7 @@ test('ps failing with --max-sessions set fails sessions and recommends 0 lanes, 
 });
 
 test('bin header: ps failing warns, or fails when --max-sessions is set', () => {
-  const s = readFileSync(TOOL, 'utf8').split('\n').slice(0, 20).join(' ').replace(/\s+/g, ' ');
+  const s = readFileSync(TOOL, 'utf8').split('\n').slice(0, 20).map((l) => l.replace(/^\/\/\s*/, '')).join(' ').replace(/\s+/g, ' ');
   assert.match(s, /ps failing: warn, or fail \(0 lanes\) when --max-sessions is set/);
 });
 

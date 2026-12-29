@@ -114,7 +114,8 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
   `MemAvailable` is a `warn`, with no `vm_stat` fallback. Unreadable: `warn`.
 - load: 1-min load average per CPU at most `--max-load`. Unreadable: `warn`.
 - sessions: running `claude` and `node` (or titled `node (x)`) processes; `fail` above `--max-sessions`
-  claude processes (the count includes the caller's own session). `ps` failing: `warn`.
+  claude processes (the count includes the caller's own session). `ps` failing: `warn`, or `fail` and 0
+  lanes when `--max-sessions` is set.
 
 Flags (`--name=value`), conservative defaults: `--lanes=1`, `--disk-per-lane=2`, `--mem-per-lane=2`,
 `--max-load=1.0`, `--max-sessions` unset (count only). Override them per run; there is no `harness.json`
