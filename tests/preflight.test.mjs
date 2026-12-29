@@ -118,6 +118,19 @@ test('--max-sessions at the claude count is ok, exit 0', () => {
   assert.match(r.stdout, /^ok sessions: 2 claude, 2 node, max 2 claude$/m);
 });
 
+test('--max-sessions over the ceiling recommends 0 lanes', () => {
+  const r = preflight([...LOOSE, '--max-sessions=1'], { meminfo: meminfo(4 * GB_KB), ps: PS });
+  assert.match(r.stdout, /^recommended lanes: 0$/m);
+});
+
+test('--max-sessions headroom (ceiling minus claude) caps the recommendation and warns lanes', () => {
+  // 2 claude running, ceiling 3: room for 1 more lane; memory alone would allow 4
+  const r = preflight([...LOOSE, '--lanes=2', '--max-sessions=3'], { meminfo: meminfo(4 * GB_KB), ps: PS });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^warn lanes: 2 planned, 1 recommended$/m);
+  assert.match(r.stdout, /^recommended lanes: 1$/m);
+});
+
 test('ps failing warns, exit 0', () => {
   const r = preflight(LOOSE, { meminfo: meminfo(4 * GB_KB), psExit: 1 });
   assert.equal(r.status, 0, r.stdout);
@@ -196,4 +209,14 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /floored at 0/);
   assert.match(sec, /no check readable[^.]*`--lanes`/);
   assert.doesNotMatch(sec, /Never a `fail`/);
+  assert.match(sec, /`recommended lanes` is the smallest of[^.]*when `--max-sessions` is set[^.]*claude/);
+  assert.match(sec, /`MemAvailable` from `\$HARNESS_MEMINFO` \(default `\/proc\/meminfo`\) when readable/);
+  assert.match(sec, /without `MemAvailable`[^.]*`warn`[^.]*no `vm_stat` fallback/);
+});
+
+test('harness-worktree-gc --check-free comment does not call itself the pre-fan-out gate', () => {
+  const s = readFileSync(join(root, 'plugins/harness/bin/harness-worktree-gc'), 'utf8');
+  const line = s.split('\n').find((l) => l.includes('harness-worktree-gc --check-free=6'));
+  assert.doesNotMatch(line, /pre-fan-out gate/);
+  assert.match(line, /harness-preflight/);
 });
