@@ -11,6 +11,10 @@
 //   sessions  running `claude` and `node` (or titled `node (x)`) processes, this one left out; fail if
 //             claude > --max-sessions (unset: count only); ps failing: warn
 //
+// recommended lanes: the smallest of disk / --disk-per-lane, memory / --mem-per-lane, CPUs x --max-load
+// minus the load and, when --max-sessions is set, --max-sessions minus the running claude (each lane adds
+// one), all floored at 0, over the checks it could read; none readable: --lanes.
+//
 //   harness-preflight --lanes=4                  # defaults: --disk-per-lane=2 --mem-per-lane=2 (GB),
 //   harness-preflight --lanes=4 --max-sessions=6 #           --max-load=1.0, no session ceiling
 //   harness-preflight --self-check               # only as the sole argument
@@ -86,7 +90,7 @@ export function parsePs(text, selfPid) {
 }
 
 /**
- * Pure decision. m: { cpus, diskGb, memGb, memWhy, load, loadWhy, sessions, sessionsWhy };
+ * Pure decision. m: { cpus, diskGb, diskWhy, memGb, memWhy, load, loadWhy, sessions, sessionsWhy };
  * a null value is unknown (warn, left out of the recommendation). Returns { lines, code }.
  */
 export function evaluate(o, m) {
@@ -118,6 +122,8 @@ export function evaluate(o, m) {
     const over = o.maxSessions != null && claude > o.maxSessions;
     lines.push(`${over ? 'fail' : 'ok'} sessions: ${claude} claude, ${node} node` +
       (o.maxSessions != null ? `, max ${o.maxSessions} claude` : ''));
+    // Each lane adds a claude session, so the headroom under the ceiling caps the lanes.
+    if (o.maxSessions != null) cands.push(Math.max(0, o.maxSessions - claude));
   }
   const failed = lines.some((l) => l.startsWith('fail '));
   const rec = cands.length ? Math.min(...cands) : o.lanes;
@@ -161,6 +167,10 @@ if (args.length === 1 && args[0] === '--self-check') {
   ok(e({ maxSessions: 2 }, {}).code === 2 && e({ maxSessions: 2 }, {}).lines.includes('fail sessions: 3 claude, 5 node, max 2 claude'),
     'session ceiling fails');
   ok(e({ maxSessions: 3 }, {}).code === 0, 'session ceiling met is ok');
+  ok(e({ maxSessions: 2 }, {}).lines.at(-1) === 'recommended lanes: 0', 'over the session ceiling recommends 0');
+  const under = e({ lanes: 2, maxSessions: 4 }, {});
+  ok(under.code === 0 && under.lines.includes('warn lanes: 2 planned, 1 recommended') &&
+    under.lines.at(-1) === 'recommended lanes: 1', 'session headroom caps the recommendation');
   ok(parseArgs(['--self-check']).error, '--self-check is not a run flag');
   const unk = e({}, { memGb: null, memWhy: 'x', load: null, loadWhy: 'y', sessions: null, sessionsWhy: 'z' });
   ok(unk.code === 0 && unk.lines.includes('warn memory: unknown (x)') && unk.lines.at(-1) === 'recommended lanes: 50',

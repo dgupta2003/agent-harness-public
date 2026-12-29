@@ -30,7 +30,7 @@
 //   harness-worktree-gc --apply --quiet  # SessionStart: one "harness gc: removed N worktree(s), M branch(es)"
 //                                        # line if anything was removed, pruned or deleted; else silent
 //   harness-worktree-gc --apply --after-merge   # + merged fast path and branch prune
-//   harness-worktree-gc --check-free=6   # exit 2 if free disk < 6 GB (pre-fan-out gate)
+//   harness-worktree-gc --check-free=6   # exit 2 if free disk < 6 GB (disk only; /harness:fanout §1 runs harness-preflight)
 //   harness-worktree-gc --self-check
 import { execFileSync } from 'node:child_process';
 import { statSync, statfsSync } from 'node:fs';

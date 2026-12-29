@@ -109,8 +109,9 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
 `ok` / `warn` / `fail` line per check, then `recommended lanes: N` as the last line:
 - disk: free space on the current directory's filesystem, at least lanes x `--disk-per-lane` GB.
   Unreadable: `warn`.
-- memory: `MemAvailable` from `$HARNESS_MEMINFO` (default `/proc/meminfo`), else `vm_stat` (free +
-  inactive + speculative pages); at least lanes x `--mem-per-lane` GB. Unreadable: `warn`.
+- memory: `MemAvailable` from `$HARNESS_MEMINFO` (default `/proc/meminfo`) when readable, else `vm_stat`
+  (free + inactive + speculative pages); at least lanes x `--mem-per-lane` GB. A readable file without
+  `MemAvailable` is a `warn`, with no `vm_stat` fallback. Unreadable: `warn`.
 - load: 1-min load average per CPU at most `--max-load`. Unreadable: `warn`.
 - sessions: running `claude` and `node` (or titled `node (x)`) processes; `fail` above `--max-sessions`
   claude processes (the count includes the caller's own session). `ps` failing: `warn`.
@@ -118,6 +119,7 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
 Flags (`--name=value`), conservative defaults: `--lanes=1`, `--disk-per-lane=2`, `--mem-per-lane=2`,
 `--max-load=1.0`, `--max-sessions` unset (count only). Override them per run; there is no `harness.json`
 key. Exit 2 if any check fails, 64 on a bad flag, else 0. `recommended lanes` is the smallest of free
-disk / `--disk-per-lane`, free memory / `--mem-per-lane` and CPUs x `--max-load` minus the load (floored at
-0), over the checks it could read; with no check readable it is `--lanes`. Nothing failed but more lanes
-planned than recommended adds `warn lanes: N planned, M recommended`.
+disk / `--disk-per-lane`, free memory / `--mem-per-lane`, CPUs x `--max-load` minus the load and, when
+`--max-sessions` is set, `--max-sessions` minus the running claude processes (each lane adds one; each
+floored at 0), over the checks it could read; with no check readable it is `--lanes`. Nothing failed but
+more lanes planned than recommended adds `warn lanes: N planned, M recommended`.
