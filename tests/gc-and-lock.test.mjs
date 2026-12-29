@@ -306,6 +306,44 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(ran) && !existsSync(lock));
   });
 
+  for (const [sig, code] of [['SIGTERM', 143], ['SIGHUP', 129]])
+    it(`[#81] ${sig} to a --max-hold wrapper kills the whole command group before releasing`, async () => {
+      const t = mkdtempSync(join(tmpdir(), 'lock-'));
+      const lock = join(t, 'test.lock');
+      const gpid = join(t, 'gpid');
+      const c = spawn(LOCK_TOOL, ['--max-hold', '5', 'bash', '-c', `bash -c 'trap "" TERM HUP; echo $$ > ${gpid}; sleep 30' & wait`], {
+        env: { ...process.env, HARNESS_TEST_LOCK: lock },
+      });
+      let err = '';
+      c.stderr.on('data', (d) => (err += d));
+      // 'exit', not 'close': a surviving grandchild keeps stderr open, which would hide it here
+      const done = new Promise((r) => c.on('exit', (status, signal) => r({ status, signal })));
+      await waitFor(gpid);
+      await sleep(200);
+      c.kill(sig);
+      const r = await done;
+      assert.equal(r.status, code, `${JSON.stringify(r)} ${err}`);
+      assert.ok(!alive(Number(readFileSync(gpid, 'utf8').trim())), 'TERM-ignoring grandchild killed');
+      assert.ok(!existsSync(lock), 'lock released');
+    });
+
+  it('[#81] default mode ignores caller env named like internal vars (flag file kept)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const f = join(t, 'keep');
+    writeFileSync(f, 'x');
+    const r = await lockRun(join(t, 'l'), 'exit 0', { flag: f, wd: '999999' });
+    assert.equal(r.status, 0, r.err);
+    assert.ok(existsSync(f), 'caller file named by env flag survives');
+  });
+
+  it("[#81] an explicit --max-hold '' exits 64", async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const ran = join(t, 'ran');
+    const r = await lockRun(join(t, 'l'), `touch ${ran}`, {}, ['--max-hold', '']);
+    assert.equal(r.status, 64, r.err);
+    assert.ok(!existsSync(ran));
+  });
+
   it('--self-check passes', () => {
     assert.equal(spawnSync(LOCK_TOOL, ['--self-check']).status, 0);
   });
