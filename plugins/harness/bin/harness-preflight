@@ -3,15 +3,17 @@
 // `<ok|warn|fail> <check>: <detail>`, then `recommended lanes: N` last. Exit 2 if any line is `fail`,
 // 64 on a bad flag, else 0. Needs no harness.json: the floors are flags only.
 //
-//   disk      statfs of cwd's filesystem (run it from the main checkout); fail if < lanes x --disk-per-lane
+//   disk      statfs of cwd's filesystem (run it from the main checkout); fail if < lanes x --disk-per-lane;
+//             unknown: warn
 //   memory    MemAvailable from $HARNESS_MEMINFO (default /proc/meminfo) when readable, else vm_stat
 //             (free + inactive + speculative pages); fail if < lanes x --mem-per-lane; unknown: warn
 //   load      1-min load average / CPU count; fail if > --max-load; unknown: warn
-//   sessions  running `claude` and `node` processes (this one left out); warn if claude > --max-sessions
+//   sessions  running `claude` and `node` (or titled `node (x)`) processes, this one left out; fail if
+//             claude > --max-sessions (unset: count only); ps failing: warn
 //
 //   harness-preflight --lanes=4                  # defaults: --disk-per-lane=2 --mem-per-lane=2 (GB),
 //   harness-preflight --lanes=4 --max-sessions=6 #           --max-load=1.0, no session ceiling
-//   harness-preflight --self-check
+//   harness-preflight --self-check               # only as the sole argument
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statfsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -66,7 +68,10 @@ export const parseLoad = (text) => {
   return m ? Number(m[1]) : null;
 };
 
-/** `ps -A -o pid=,comm=` text -> { claude, node }; exact basename, case-sensitive, selfPid left out. */
+/**
+ * `ps -A -o pid=,comm=` text -> { claude, node }; exact basename, case-sensitive, selfPid left out. A node
+ * process that set its title shows as `node (vitest)` and counts as node.
+ */
 export function parsePs(text, selfPid) {
   const n = { claude: 0, node: 0 };
   for (const line of text.split('\n')) {
@@ -74,7 +79,8 @@ export function parsePs(text, selfPid) {
     const m = line.trim().match(/^(\d+)\s+(.+)$/);
     if (!m || Number(m[1]) === selfPid) continue;
     const base = path.posix.basename(m[2]);
-    if (base === 'claude' || base === 'node') n[base]++;
+    if (base === 'claude') n.claude++;
+    else if (base === 'node' || base.startsWith('node (')) n.node++;
   }
   return n;
 }
@@ -110,7 +116,7 @@ export function evaluate(o, m) {
   else {
     const { claude, node } = m.sessions;
     const over = o.maxSessions != null && claude > o.maxSessions;
-    lines.push(`${over ? 'warn' : 'ok'} sessions: ${claude} claude, ${node} node` +
+    lines.push(`${over ? 'fail' : 'ok'} sessions: ${claude} claude, ${node} node` +
       (o.maxSessions != null ? `, max ${o.maxSessions} claude` : ''));
   }
   const failed = lines.some((l) => l.startsWith('fail '));
@@ -122,7 +128,8 @@ export function evaluate(o, m) {
 
 const args = process.argv.slice(2);
 
-if (args.includes('--self-check')) {
+// Self-check only as the sole argument; anywhere else it is an unknown flag (as harness-is-risk-path, #61).
+if (args.length === 1 && args[0] === '--self-check') {
   const ok = (cond, msg) => {
     if (!cond) throw new Error(`self-check failed: ${msg}`);
   };
@@ -141,8 +148,8 @@ if (args.includes('--self-check')) {
   ok(parseLoad(' 10:00:00 up 2 days,  1 user,  load average: 0.50, 0.40, 0.30') === 0.5, 'Linux uptime');
   ok(parseLoad('garbage') === null, 'uptime unparsable');
   const ps = parsePs('  7 node\n 11 /opt/a b/claude\n12 claude\n13 Claude\n14 /opt/x/Claude Helper\n' +
-    '15 claude-ios-sim\n16 /usr/bin/disclaimer\n17 /usr/bin/node\n', 7);
-  ok(ps.claude === 2 && ps.node === 1, 'ps counts exact basenames, own pid out');
+    '15 claude-ios-sim\n16 /usr/bin/disclaimer\n17 /usr/bin/node\n18 node (vitest)\n19 node-gyp\n20 claude (x)\n', 7);
+  ok(ps.claude === 2 && ps.node === 2, 'ps counts exact basenames and titled node, own pid out');
   const M = { cpus: 8, diskGb: 100, memGb: 16, load: 2, sessions: { claude: 3, node: 5 } };
   const e = (o, m) => evaluate({ ...D, ...o }, { ...M, ...m });
   ok(e({}, {}).code === 0 && e({}, {}).lines.at(-1) === 'recommended lanes: 6', 'ok, load binds at 6');
@@ -151,7 +158,10 @@ if (args.includes('--self-check')) {
   ok(e({}, { diskGb: 1 }).code === 2, 'disk floor fails');
   ok(e({}, { load: 9 }).code === 2 && e({}, { load: 9 }).lines.at(-1) === 'recommended lanes: 0', 'load fails');
   ok(e({ lanes: 7 }, {}).lines.includes('warn lanes: 7 planned, 6 recommended'), 'planned over recommended warns');
-  ok(e({ maxSessions: 2 }, {}).lines.includes('warn sessions: 3 claude, 5 node, max 2 claude'), 'session ceiling warns');
+  ok(e({ maxSessions: 2 }, {}).code === 2 && e({ maxSessions: 2 }, {}).lines.includes('fail sessions: 3 claude, 5 node, max 2 claude'),
+    'session ceiling fails');
+  ok(e({ maxSessions: 3 }, {}).code === 0, 'session ceiling met is ok');
+  ok(parseArgs(['--self-check']).error, '--self-check is not a run flag');
   const unk = e({}, { memGb: null, memWhy: 'x', load: null, loadWhy: 'y', sessions: null, sessionsWhy: 'z' });
   ok(unk.code === 0 && unk.lines.includes('warn memory: unknown (x)') && unk.lines.at(-1) === 'recommended lanes: 50',
     'unknowns warn and leave the recommendation');
