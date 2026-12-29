@@ -122,5 +122,6 @@ Flags (`--name=value`), conservative defaults: `--lanes=1`, `--disk-per-lane=2`,
 key. Exit 2 if any check fails, 64 on a bad flag, else 0. `recommended lanes` is the smallest of free
 disk / `--disk-per-lane`, free memory / `--mem-per-lane`, CPUs x `--max-load` minus the load and, when
 `--max-sessions` is set, `--max-sessions` minus the running claude processes (each lane adds one; each
-floored at 0), over the checks it could read; with no check readable it is `--lanes`. Nothing failed but
-more lanes planned than recommended adds `warn lanes: N planned, M recommended`.
+floored at 0), over the checks it could read; with no check readable and no `--max-sessions`
+ceiling it is `--lanes`. Nothing failed but more lanes planned than recommended adds
+`warn lanes: N planned, M recommended`.

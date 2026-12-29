@@ -14,7 +14,7 @@
 //
 // recommended lanes: the smallest of disk / --disk-per-lane, memory / --mem-per-lane, CPUs x --max-load
 // minus the load and, when --max-sessions is set, --max-sessions minus the running claude (each lane adds
-// one), all floored at 0, over the checks it could read; none readable: --lanes.
+// one), all floored at 0, over the checks it could read; none readable and no --max-sessions: --lanes.
 //
 //   harness-preflight --lanes=4                  # defaults: --disk-per-lane=2 --mem-per-lane=2 (GB),
 //   harness-preflight --lanes=4 --max-sessions=6 #           --max-load=1.0, no session ceiling
@@ -41,7 +41,7 @@ export function parseArgs(argv) {
   const opts = { lanes: 1, diskPerLane: 2, memPerLane: 2, maxLoad: 1, maxSessions: null };
   for (const a of argv) {
     const i = a.indexOf('=');
-    const spec = i > 0 && FLAGS[a.slice(0, i)];
+    const spec = i > 0 && Object.hasOwn(FLAGS, a.slice(0, i)) && FLAGS[a.slice(0, i)];
     if (!spec) return { error: `unknown flag "${a}" (flags: ${Object.keys(FLAGS).join(' ')}, as --name=value)` };
     const [key, re, want] = spec;
     const v = a.slice(i + 1);
@@ -150,7 +150,7 @@ if (args.length === 1 && args[0] === '--self-check') {
   ok(D.lanes === 1 && D.diskPerLane === 2 && D.memPerLane === 2 && D.maxLoad === 1 && D.maxSessions === null, 'defaults');
   ok(parseArgs(['--lanes=3', '--max-load=1.5', '--disk-per-lane=.5', '--max-sessions=0']).opts.maxSessions === 0, 'good flags');
   for (const bad of ['--lanes=0', '--lanes=1.5', '--lanes=', '--lanes', '--disk-per-lane=0', '--mem-per-lane=-1',
-    '--max-load=0', '--max-load=abc', '--max-sessions=-1', '--max-sessions=2.5', '--nope=1', 'x'])
+    '--max-load=0', '--max-load=abc', '--max-sessions=-1', '--max-sessions=2.5', '--nope=1', 'x', 'constructor=1', '__proto__=1', 'toString=1'])
     ok(parseArgs([bad]).error, `rejects ${bad}`);
   ok(parseMeminfo('MemTotal: 9 kB\nMemAvailable:    2048 kB\n') === 2048 * 1024, 'meminfo');
   ok(parseMeminfo('MemTotal: 9 kB\n') === null, 'meminfo without MemAvailable');
