@@ -9,9 +9,10 @@
 # (committed vs the trunk OR uncommitted) — no nag on read-only / planning sessions.
 #
 # Reads the Stop event JSON on stdin (session_id, cwd, stop_hook_active). Exit 0 = allow stop; we never
-# block. Output is Stop `hookSpecificOutput.additionalContext` JSON (plain Stop stdout never reaches the
-# model); that continues the turn once so Claude can act, hence the stop_hook_active bail-out below and
-# the sentinel also covering the invalid-config warning.
+# block. Output is a top-level `{"systemMessage": ...}`: shown to the user, and it does NOT continue the
+# turn. Stop `additionalContext` would continue it once, and in `claude -p` the model's reply to the
+# nudge then replaced the session's final result, hiding the real task report. The stop_hook_active
+# bail-out stays as a guard should another Stop hook continue the turn.
 set -uo pipefail
 INPUT=$(cat 2>/dev/null || true)
 # Already continuing because of a Stop hook: say nothing, or we would loop.
@@ -31,17 +32,17 @@ except Exception: pass" 2>/dev/null || true)
 SENTINEL="${TMPDIR:-/tmp}/harness-retro-${SESSION_ID:-$(printf '%s' "$CWD" | shasum | cut -c1-12)}.done"
 [ -f "$SENTINEL" ] && exit 0
 
-# stdin text -> Stop additionalContext JSON (json.dumps escapes quotes/newlines/backticks from config).
-# The text carries harness.json values and harness-config errors into model context: C0/C1 control
+# stdin text -> systemMessage JSON (json.dumps escapes quotes/newlines/backticks from config).
+# The text carries harness.json values and harness-config errors to the user's terminal: C0/C1 control
 # chars (bar \n, \t) are stripped and it is capped at 2000 chars. The sentinel is set only once the JSON
 # exists (a failed emit cannot swallow the nudge), and nothing prints unless the sentinel was written
-# (an unwritable TMPDIR would otherwise continue the turn on every stop).
+# (an unwritable TMPDIR would otherwise repeat the message on every stop).
 emit() {
   local out
   out=$(python3 -c 'import sys,json,re
 t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", sys.stdin.read())
 if len(t) > 2000: t = t[:2000] + "\u2026"
-print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": t}}))' 2>/dev/null) || out=''
+print(json.dumps({"systemMessage": t}))' 2>/dev/null) || out=''
   [ -n "$out" ] || return 0
   touch "$SENTINEL" 2>/dev/null || return 0
   printf '%s\n' "$out"
