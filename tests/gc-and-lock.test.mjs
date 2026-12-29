@@ -265,18 +265,19 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock), 'released after the env max-hold');
   });
 
-  it('[#81] a waiter prints the holder pid, command and age', async () => {
+  // maintainer decision (2026-12-29): program name and leading flags only, never the arguments
+  it('[#81] a waiter prints the holder pid, age and program name, never its arguments', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');
-    const holder = lockRun(lock, ': holder-marker-81; sleep 2; :');
+    const holder = lockRun(lock, 'sleep 2; : secret-token-81 --password hunter2-81', {}, ['--max-hold', '1']);
     await waitFor(join(lock, 'pid'));
     const pid = readFileSync(join(lock, 'pid'), 'utf8').trim();
     const w = await lockRun(lock, 'exit 0');
     await holder;
     assert.equal(w.status, 0, w.err);
     assert.ok(w.err.includes(`pid ${pid}`), w.err);
-    assert.ok(w.err.includes('holder-marker-81'), `holder command shown: ${w.err}`);
-    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: /, `holder age shown: ${w.err}`);
+    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: bash -c\)/, `pid, age, program shown: ${w.err}`);
+    assert.ok(!/secret-token-81|hunter2-81/.test(w.err), `no arguments shown: ${w.err}`);
   });
 
   it('[#81] --slot build and the default test slot do not block each other', async () => {
@@ -352,18 +353,57 @@ describe('harness-test-lock (#14)', () => {
     // reach the waiter's terminal (an OSC title sequence here)
     const bin = join(t, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'ps'), "#!/bin/bash\nprintf 'bash -c esc-marker-81 \\033]0;pwn\\007 tail\\n'\n", { mode: 0o755 });
+    writeFileSync(
+      join(bin, 'ps'),
+      "#!/bin/bash\nprintf '/bin/bash /x/harness-test-lock --slot build -- \\033]0;pwn\\007prog --flag -v secret-arg-81\\n'\n",
+      { mode: 0o755 },
+    );
     const lock = join(t, 'test.lock');
     const holder = lockRun(lock, 'sleep 2');
     await waitFor(join(lock, 'pid'));
     const w = await lockRun(lock, 'exit 0', { PATH: `${bin}:${process.env.PATH}` });
     await holder;
     assert.equal(w.status, 0, w.err);
-    assert.ok(w.err.includes('esc-marker-81'), `holder command shown: ${JSON.stringify(w.err)}`);
+    assert.ok(w.err.includes('running: ?]0;pwn?prog --flag -v)'), `program and flags shown: ${JSON.stringify(w.err)}`);
+    assert.ok(!w.err.includes('secret-arg-81'), `no arguments shown: ${JSON.stringify(w.err)}`);
     assert.ok(!/[\x1b\x07]/.test(w.err), `no terminal escape bytes: ${JSON.stringify(w.err)}`);
+  });
+
+  it('[#81] nested --max-hold: the outer grace outlasts the inner one, so nothing outlives either lock', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const pidfile = join(t, 'pid');
+    const c = spawn(
+      LOCK_TOOL,
+      ['--max-hold', '0.03', LOCK_TOOL, '--slot', 'build', '--max-hold', '1', 'bash', '-c', `trap "" TERM; sleep 20 & echo $! > ${pidfile}; wait`],
+      { env: { ...process.env, HARNESS_TEST_LOCK: lock } },
+    );
+    let err = '';
+    c.stderr.on('data', (d) => (err += d));
+    // 'exit', not 'close': a surviving sleep keeps stderr open
+    const status = await new Promise((r) => c.on('exit', (code) => r(code)));
+    assert.equal(status, 124, err);
+    assert.ok(!alive(Number(readFileSync(pidfile, 'utf8').trim())), 'inner TERM-ignoring command killed');
+    assert.ok(!existsSync(lock) && !existsSync(`${lock}.build`), 'both locks released');
+  });
+
+  it('[#81] --max-hold over a year is refused; a year is accepted', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const big = await lockRun(lock, 'exit 0', {}, ['--max-hold', '35791395']);
+    assert.equal(big.status, 64, big.err);
+    const year = await lockRun(lock, 'exit 0', {}, ['--max-hold', '525600']);
+    assert.equal(year.status, 0, year.err);
   });
 
   it('--self-check passes', () => {
     assert.equal(spawnSync(LOCK_TOOL, ['--self-check']).status, 0);
+  });
+
+  it('[#81] --self-check ignores the caller max-hold and depth env', () => {
+    const r = spawnSync(LOCK_TOOL, ['--self-check'], {
+      env: { ...process.env, HARNESS_TEST_LOCK_MAX_HOLD: 'abc', HARNESS_TEST_LOCK_DEPTH: '7' },
+    });
+    assert.equal(r.status, 0, r.stderr.toString());
   });
 });
