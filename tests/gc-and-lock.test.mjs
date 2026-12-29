@@ -265,7 +265,7 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock), 'released after the env max-hold');
   });
 
-  // maintainer decision (2026-12-29): program name and leading flags only, never the arguments
+  // maintainer decision (2026-12-29): the wrapped program's basename only, no flags, no arguments
   it('[#81] a waiter prints the holder pid, age and program name, never its arguments', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');
@@ -276,7 +276,7 @@ describe('harness-test-lock (#14)', () => {
     await holder;
     assert.equal(w.status, 0, w.err);
     assert.ok(w.err.includes(`pid ${pid}`), w.err);
-    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: bash -c\)/, `pid, age, program shown: ${w.err}`);
+    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: bash\)/, `pid, age, program shown: ${w.err}`);
     assert.ok(!/secret-token-81|hunter2-81/.test(w.err), `no arguments shown: ${w.err}`);
   });
 
@@ -364,9 +364,28 @@ describe('harness-test-lock (#14)', () => {
     const w = await lockRun(lock, 'exit 0', { PATH: `${bin}:${process.env.PATH}` });
     await holder;
     assert.equal(w.status, 0, w.err);
-    assert.ok(w.err.includes('running: ?]0;pwn?prog --flag -v)'), `program and flags shown: ${JSON.stringify(w.err)}`);
+    assert.ok(w.err.includes('running: ?]0;pwn?prog)'), `program shown: ${JSON.stringify(w.err)}`);
     assert.ok(!w.err.includes('secret-arg-81'), `no arguments shown: ${JSON.stringify(w.err)}`);
     assert.ok(!/[\x1b\x07]/.test(w.err), `no terminal escape bytes: ${JSON.stringify(w.err)}`);
+  });
+
+  it('[#81] the waiter report shows no attached flag values (mysql -phunter2)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const bin = join(t, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'ps'),
+      "#!/bin/bash\nprintf '/bin/bash /x/harness-test-lock --max-hold 1 /usr/bin/mysql -phunter2 --token=s3cret db\\n'\n",
+      { mode: 0o755 },
+    );
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, 'sleep 2');
+    await waitFor(join(lock, 'pid'));
+    const w = await lockRun(lock, 'exit 0', { PATH: `${bin}:${process.env.PATH}` });
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes('running: mysql)'), `program basename only: ${w.err}`);
+    assert.ok(!/hunter2|s3cret|--token/.test(w.err), `no flags or values: ${w.err}`);
   });
 
   it('[#81] nested --max-hold: the outer grace outlasts the inner one, so nothing outlives either lock', async () => {
