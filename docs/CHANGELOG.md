@@ -1,5 +1,100 @@
 # Changelog
 
+## 0.9.0 — 2026-12-24
+Gates that fail closed, one escape format across the tools, hardened example settings, and fixes from an
+external review and the wave that followed it.
+
+**Breaking: the write and merge gates now fail closed.**
+- `guard-write` and `merge-gate` block the tool call when they hang, crash or exit with any status other than
+  0 or 2 (`"onFailure": "block"` in `hooks.json`). Timeouts: `guard-write` 15 s, `merge-gate` 60 s. Before, a
+  hung or crashed gate let the call through. The docs give Claude Code 2.1.295 as the minimum for `onFailure`;
+  what older versions do with the key is not verified. (#70)
+- `plugin.json` declares `engines.claude-code >=2.1.295`. Claude Code reads the field from 2.1.323, strips it
+  from 2.1.76 to 2.1.322, and from 2.0.15 to 2.1.75 rejects the manifest (`Unrecognized key`), so the plugin does
+  not load there at all: no gates, hooks or skills. (#70)
+- In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit it cannot read:
+  `python3` missing, bad JSON, the wrong payload shape, two different paths, or nothing printed by its reader.
+  Projects without `harness.json` are not affected. (#70)
+- `merge-gate` blocks on every `harness-is-risk-path` status other than 0 (risk) or 1 (no risk): a matcher
+  that cannot run (126/127) or is killed now blocks, where before only exit 2 did. (#74, #75)
+
+**Security fixes**
+- `guard-write`, `merge-gate` and `regen-context` run `python3 -I`, so a `json.py` in the project root can no
+  longer replace the parser and let a write or merge through. (#70)
+- `guard-write` and `regen-context` also cover NotebookEdit (matcher `Edit|Write|NotebookEdit`, reading
+  `notebook_path`). (#70)
+- `harness-is-risk-path`: a changed file named `--self-check` is matched as a path; the self-check runs only
+  when it is the sole argument (#61, #63), and every self-check failure exits 2 (treat as risk), not 1 (#72).
+
+**Changes**
+- One escape class and format: `harness-config`'s error text and `doctor` lines now escape the session banner's
+  character class (`\p{C}`, default-ignorables, U+2028/U+2029) plus the backslash, as `\\`, `\xNN` (up to
+  U+00FF) or `\u{…}` (hex) above, the format `harness-docs-only` already used; it used a narrower list and printed
+  `\uXXXX`. Both tools now share one escaper, and a test fails if the class drifts from the banner's. (#48, #57)
+- `HARNESS_RISK_NUL=1 harness-is-risk-path <path>...` prints NUL-terminated matches; no argument selects
+  it, so every argument stays a path. `harness-docs-only` sets it and names the whole first risk match, even
+  one holding a newline. Do not export it: `merge-gate` inherits it, which only joins the names in its
+  message. (#53, #57)
+- Session banner: more vertical-bar look-alikes and double bars (`⎪`, `‖`, `║`, dandas, …) show as `¦`. Text
+  that uses them as punctuation shows `¦` too. (#51, #58)
+- The retro nudge and its invalid-config warning are now a user-visible Stop `systemMessage` (before, plain
+  stdout that reached no one). They never continue the turn, so a `claude -p` session's final result stays the
+  task's own answer; Claude itself does not see the nudge, so ask it to capture what the nudge names. Once per
+  session; control characters other than tab and newline are stripped and the text is cut after 2000 characters
+  (then `…`). In headless `claude -p` it shows nowhere (stream-json carries it as an informational event) but
+  still uses up that session's nudge. (#67, #83)
+- `secret-scan` warns on Stripe `sk_live_`/`rk_live_`, Azure `AccountKey=` and GCP service-account JSON. It
+  scans typed prompts only and only warns; words such as `disk_live_…` may warn. (#67)
+- `/harness:code-review`: reviewers do not report whether a file is a gate change; only the orchestrator
+  applies the project's merge rule. A diff that changes how a gate, stage or process works is still
+  reported. (#54, #56)
+- Examples and docs: the deny list in `examples/.claude/settings.json` passes `harness-audit --project-only`, and
+  it pins the marketplace to `v0.8.0`; `examples/.claude/settings.hardened.json` adds a sandbox profile; the root
+  README has a Hardening section (Claude Code permissions, sandbox, managed settings; Bash permission rules and the
+  sandbox are not a security boundary); `/harness:fanout` no longer says Agent `isolation: worktree` bases on HEAD.
+  (#65)
+- CI pins the Claude Code CLI to 2.1.352; bump it by hand. (#64)
+
+**Upgrading**
+- Update Claude Code to 2.1.295 or later (see Breaking for what older versions do).
+- After updating the plugin, run `/reload-plugins` or start a new session: an open session keeps the old
+  (fail-open) hooks until then. If the plugin folder itself is removed while a session uses it (cache deleted by
+  hand, a `--plugin-dir` or local-marketplace folder moved), every Edit, Write, NotebookEdit and Bash call is
+  blocked until `/reload-plugins` or a restart, in every project where the plugin is enabled (from the docs,
+  not tested live).
+- Install `python3` on every machine that works in a harness project; without it `guard-write` blocks writes.
+- Projects that vendor `scripts/harness/`: re-copy all of the plugin's `bin/*` together. A new
+  `harness-docs-only` with an old `harness-config` fails at import and fails closed (not docs-only); an old
+  `harness-is-risk-path` ignores `HARNESS_RISK_NUL`, so the risk message lists every match. Doctor warns on
+  drift.
+- Anything that parses `harness-config` output: escapes now read `\u{200b}` where they read `\u200b`.
+- Projects that copied `examples/.claude/settings.json`: compare with the new example's deny rules. Its
+  marketplace `ref` pin still names `v0.8.0`; set yours to `v0.9.0` (#66).
+  The hardened profile is opt-in: copy it over `settings.json` and start Claude Code at the project root.
+
+**Known limitations** (open issues)
+- Verified live on Claude Code 2.1.325: a hung (timed-out) or crashed `guard-write` blocks the Write and a
+  healthy one allows it; the retro nudge leaves a `claude -p` result intact. Not verified: what versions before
+  2.1.295 do with `onFailure`, `/reload-plugins` clearing a vanished-folder lockout, and how the interactive
+  terminal shows the nudge (`systemMessage` is documented as shown to the user).
+- `harness-audit` checks `guard-write`'s `Edit` and `Write` wiring only, not NotebookEdit or `onFailure` (#77).
+- A fake `python3` earlier on Claude Code's `PATH` can still answer for `guard-write` and `merge-gate`
+  (accepted: writing into a `PATH` folder already means arbitrary code execution). `retro-capture-nudge`,
+  `secret-scan` and `workflow-router` still call `python3` without `-I` (#69); tests pin `-I` on some call sites
+  only (#71).
+- `guard-write` treats a failed matcher like "no risk" when choosing which guidance to inject; it never
+  blocks (deferred, #73).
+- `retro-capture-nudge`'s once-per-session file is in a shared temp folder and follows symlinks (deferred, #68).
+- `merge-gate` prints file names unescaped in its risk-path block message (#62).
+- `harness:security`, `harness:qa` and `harness:ops` lack the code-review reviewers' "merge policy is not a
+  finding" line (#60).
+- The example's marketplace `ref` pin must be bumped by hand each release (#66). In the hardened profile, the
+  `.env*` glob in `denyWrite` works on macOS only; on Linux and WSL2 only the exact `.env` entry applies.
+- The example risk list does not cover `.claude/*`, so a project that copies it can change its gate policy
+  without a security review (#78).
+- Plain visible text such as ` — last done: ` inside a value can still imitate part of the banner line
+  (accepted, #43), and the look-alike bar list is not exhaustive.
+
 ## 0.8.0 — 2026-12-23
 Fixes for most of the 0.7.0 known limitations (a wider banner strip, case-insensitive strict steering, stricter
 `scenarioTests`, literal matcher output), and escaped `harness-docs-only` messages.
