@@ -99,11 +99,12 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
 `harness-test-lock [--slot <name>] [--max-hold <minutes>] [--] <command> [args...]` waits for the lock, runs the
 command, releases, and exits with the command's code.
 - Lock path: `$HARNESS_TEST_LOCK`, default `${TMPDIR:-/tmp}/harness.testlock`. A dead holder's lock is taken over.
-- `--slot <name>` (default `test`, `[a-z0-9-]` only): a separate lock at `<path>.<name>`, so `--slot build` and
-  test runs never block each other.
+- `--slot <name>` (default `test`, `[a-z0-9-]` only): slot `test` locks the path itself, any other slot locks
+  `<path>.<name>`, so `--slot build` and test runs never block each other.
 - `--max-hold <minutes>` (default env `HARNESS_TEST_LOCK_MAX_HOLD`, off when unset): past it the command's process
   group gets TERM, then KILL 2 s later, and the lock is released. The command then runs in its own process group
-  with no terminal input.
+  with no terminal input; HUP, INT, QUIT or TERM to the wrapper is forwarded the same way before it exits.
+  An explicit empty `--max-hold ''` is refused.
 - While waiting it prints the holder's pid, age and command once, then every 60 s.
 - Exit codes: 124 max-hold exceeded (stderr says so; a wrapped `timeout` can also exit 124), 73 lock path is not a
   directory, 64 usage or a bad `--slot` / `--max-hold`.

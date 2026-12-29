@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One test / emulator run on the machine at a time (#14). Replaces `pgrep -f vitest` checks, which
+# One test / emulator run per slot on the machine at a time (#14). Replaces `pgrep -f vitest` checks, which
 # match their own shell whenever the check shares a command line with the run.
 #
 #   harness-test-lock [--slot <name>] [--max-hold <minutes>] [--] <command> [args...]
@@ -47,31 +47,33 @@ if [ "${1:-}" = --self-check ]; then
   exit 0
 fi
 usage() { echo "usage: harness-test-lock [--slot <name>] [--max-hold <minutes>] [--] <command> [args...] | --self-check" >&2; exit 64; }
-slot=test
-mh="${HARNESS_TEST_LOCK_MAX_HOLD:-}"
+# New variables are _tl_-prefixed so a caller's exported names neither steer this script nor get clobbered.
+_tl_slot=test
+_tl_mh="${HARNESS_TEST_LOCK_MAX_HOLD:-}"
+_tl_mh_flag=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --slot) [ $# -ge 2 ] || usage; slot=$2; shift 2 ;;
-    --max-hold) [ $# -ge 2 ] || usage; mh=$2; shift 2 ;;
+    --slot) [ $# -ge 2 ] || usage; _tl_slot=$2; shift 2 ;;
+    --max-hold) [ $# -ge 2 ] || usage; _tl_mh=$2; _tl_mh_flag=1; shift 2 ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
 [ $# -gt 0 ] || usage
-case "$slot" in
+case "$_tl_slot" in
   '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
-    echo "harness-test-lock: bad --slot '$slot' (use [a-z0-9-])" >&2; exit 64 ;;
+    echo "harness-test-lock: bad --slot '$_tl_slot' (use [a-z0-9-])" >&2; exit 64 ;;
 esac
-secs=
-if [ -n "$mh" ]; then
-  secs=$(awk -v m="$mh" 'BEGIN { if (m !~ /^[0-9]+(\.[0-9]+)?$/) exit 1; s = m * 60; c = int(s); if (c < s) c++; print c }')
-  [ -n "$secs" ] && [ "$secs" -ge 1 ] ||
-    { echo "harness-test-lock: bad --max-hold '$mh' (minutes, at least 1 s)" >&2; exit 64; }
+_tl_secs=
+if [ -n "$_tl_mh" ] || [ -n "$_tl_mh_flag" ]; then
+  _tl_secs=$(awk -v m="$_tl_mh" 'BEGIN { if (m !~ /^[0-9]+(\.[0-9]+)?$/) exit 1; s = m * 60; c = int(s); if (c < s) c++; print c }')
+  [ -n "$_tl_secs" ] && [ "$_tl_secs" -ge 1 ] ||
+    { echo "harness-test-lock: bad --max-hold '$_tl_mh' (minutes, at least 1 s)" >&2; exit 64; }
 fi
 
 L="${HARNESS_TEST_LOCK:-${TMPDIR:-/tmp}/harness.testlock}"
 L="${L%/}"
-[ "$slot" = test ] || L="$L.$slot"
+[ "$_tl_slot" = test ] || L="$L.$_tl_slot"
 mkdir -p "$(dirname "$L")"
 waited=0
 until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; do
@@ -83,44 +85,60 @@ until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; d
     mv "$L" "$L.stale.$$" 2>/dev/null && { rm -f "$L.stale.$$/pid"; rmdir "$L.stale.$$" 2>/dev/null; }
   else
     if [ $((waited % 60)) = 0 ]; then
-      cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | cut -c 1-200)
-      m=$(date -r "$L/pid" +%s 2>/dev/null) && a=$(($(date +%s) - m)) || a=
-      if [ -z "$a" ]; then a='?'; elif [ "$a" -lt 60 ]; then a="${a}s"; else a=$(printf '%dm%02ds' $((a / 60)) $((a % 60))); fi
-      echo "harness-test-lock: waiting for $L (held by pid ${p:-?}, $a, running: ${cmd:-?})" >&2
+      _tl_cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | cut -c 1-200)
+      _tl_m=$(date -r "$L/pid" +%s 2>/dev/null) && _tl_a=$(($(date +%s) - _tl_m)) || _tl_a=
+      if [ -z "$_tl_a" ]; then _tl_a='?'
+      elif [ "$_tl_a" -lt 60 ]; then _tl_a="${_tl_a}s"
+      else _tl_a=$(printf '%dm%02ds' $((_tl_a / 60)) $((_tl_a % 60))); fi
+      echo "harness-test-lock: waiting for $L (held by pid ${p:-?}, $_tl_a, running: ${_tl_cmd:-?})" >&2
     fi
     waited=$((waited + 1))
     sleep 1
   fi
 done
+_tl_wd= _tl_flag= _tl_child=
 release() {
-  [ -n "${wd:-}" ] && kill -- -"$wd" 2>/dev/null
-  [ -n "${flag:-}" ] && rm -f "$flag"
+  [ -n "$_tl_wd" ] && kill -- -"$_tl_wd" 2>/dev/null
+  [ -n "$_tl_flag" ] && rm -f "$_tl_flag"
   rm -f "$L/pid"; rmdir "$L" 2>/dev/null
 }
 trap release EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-[ -n "$secs" ] || { "$@"; exit; }
+[ -n "$_tl_secs" ] || { "$@"; exit; }
 
 # max-hold: command and watchdog each lead their own process group (set -m), so one kill reaches the
 # whole command tree. The flag file lives outside the lock dir: older copies rmdir it and need it empty.
-flag=$(mktemp "${TMPDIR:-/tmp}/harness-test-lock.XXXXXX") || exit 1
-child=
-stop() { [ -n "$child" ] && { kill -TERM -- -"$child" 2>/dev/null; wait "$child"; }; exit "$1"; }
-trap 'stop 130' INT
-trap 'stop 143' TERM
+# Signals to the wrapper do not reach that group, so each one is forwarded: TERM, up to 2 s grace, KILL.
+_tl_flag=$(mktemp "${TMPDIR:-/tmp}/harness-test-lock.XXXXXX") || exit 1
+_tl_stop() {
+  trap '' INT TERM HUP QUIT
+  if [ -n "$_tl_child" ]; then
+    kill -TERM -- -"$_tl_child" 2>/dev/null
+    _tl_i=0
+    while [ "$_tl_i" -lt 20 ] && kill -0 -- -"$_tl_child" 2>/dev/null; do sleep 0.1; _tl_i=$((_tl_i + 1)); done
+    kill -KILL -- -"$_tl_child" 2>/dev/null
+  fi
+  exit "$1"
+}
+trap '_tl_stop 129' HUP
+trap '_tl_stop 130' INT
+trap '_tl_stop 131' QUIT
+trap '_tl_stop 143' TERM
 set -m
 if [ -t 0 ]; then "$@" </dev/null & else "$@" & fi
-child=$!
-( sleep "$secs"; echo 1 > "$flag"; kill -TERM -- -"$child" 2>/dev/null; sleep 2; kill -KILL -- -"$child" 2>/dev/null ) >/dev/null 2>&1 &
-wd=$!
+_tl_child=$!
+( sleep "$_tl_secs"; echo 1 > "$_tl_flag"; kill -TERM -- -"$_tl_child" 2>/dev/null; sleep 2; kill -KILL -- -"$_tl_child" 2>/dev/null ) >/dev/null 2>&1 &
+_tl_wd=$!
 set +m
-wait "$child"; rc=$?
-if [ -s "$flag" ]; then
-  wait "$wd"   # let TERM, grace and KILL finish: nothing in the group outlives the lock
-  wd=
-  echo "harness-test-lock: $* exceeded --max-hold $mh min (${secs}s); killed its process group" >&2
+wait "$_tl_child"; _tl_rc=$?
+if [ -s "$_tl_flag" ]; then
+  # let TERM, grace and KILL finish (a signal meanwhile runs _tl_stop, which ends the same way):
+  # nothing in the group outlives the lock
+  wait "$_tl_wd"
+  _tl_wd=
+  echo "harness-test-lock: $* exceeded --max-hold $_tl_mh min (${_tl_secs}s); killed its process group" >&2
   exit 124
 fi
-exit "$rc"
+exit "$_tl_rc"
