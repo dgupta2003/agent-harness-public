@@ -96,18 +96,26 @@ const PS = [
   '   15 /Applications/Claude.app/Contents/Frameworks/Claude Helper',
   '   16 claude-ios-sim',
   '   17 /usr/bin/disclaimer',
+  '   18 node (vitest)',
+  '   19 node-gyp',
 ];
 
-test('sessions: exact basename claude / node counted, own pid left out', () => {
+test('sessions: exact basename claude / node (or a titled `node (x)`) counted, own pid left out', () => {
   const r = preflight(LOOSE, { meminfo: meminfo(4 * GB_KB), ps: PS });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^ok sessions: 2 claude, 1 node/m);
+  assert.match(r.stdout, /^ok sessions: 2 claude, 2 node/m);
 });
 
-test('--max-sessions below the claude count warns, exit 0', () => {
+test('--max-sessions below the claude count fails, exit 2', () => {
   const r = preflight([...LOOSE, '--max-sessions=1'], { meminfo: meminfo(4 * GB_KB), ps: PS });
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stdout, /^fail sessions: 2 claude, 2 node, max 1 claude$/m);
+});
+
+test('--max-sessions at the claude count is ok, exit 0', () => {
+  const r = preflight([...LOOSE, '--max-sessions=2'], { meminfo: meminfo(4 * GB_KB), ps: PS });
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, /^warn sessions: 2 claude, 1 node/m);
+  assert.match(r.stdout, /^ok sessions: 2 claude, 2 node, max 2 claude$/m);
 });
 
 test('ps failing warns, exit 0', () => {
@@ -154,13 +162,22 @@ test('--self-check passes', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
+for (const argv of [['--self-check', '--lanes=2'], ['--lanes=2', '--self-check']]) {
+  test(`--self-check with other args is an unknown flag, exit 64: ${argv.join(' ')}`, () => {
+    const r = preflight(argv, { meminfo: meminfo(4 * GB_KB) });
+    assert.equal(r.status, 64, r.stdout);
+    assert.match(r.stderr, /unknown flag "--self-check"/);
+  });
+}
+
 const flat = (p) => readFileSync(join(root, p), 'utf8').replace(/\s+/g, ' ');
 
 test('fanout §1 Preflight runs harness-preflight, not --check-free alone', () => {
   const s = flat('plugins/harness/skills/fanout/SKILL.md');
   const p1 = s.slice(s.indexOf('## 1. Preflight'), s.indexOf('## 2.'));
   assert.match(p1, /harness-preflight --lanes=<lanes>/);
-  assert.match(p1, /recommended lanes/);
+  assert.match(p1, /at most the `recommended lanes`[^.]*whatever the exit code/);
+  assert.match(p1, /`warn lanes:`/);
   assert.doesNotMatch(p1, /--check-free/);
 });
 
@@ -174,4 +191,9 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /exit[^.]*2/i);
   assert.match(sec, /64/);
   assert.match(sec, /own session/);
+  assert.match(sec, /`warn lanes: N planned, M recommended`/);
+  assert.match(sec, /- disk: (?:(?!- memory:).)*Unreadable: `warn`/);
+  assert.match(sec, /floored at 0/);
+  assert.match(sec, /no check readable[^.]*`--lanes`/);
+  assert.doesNotMatch(sec, /Never a `fail`/);
 });
