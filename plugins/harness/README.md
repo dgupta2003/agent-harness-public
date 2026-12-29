@@ -107,7 +107,8 @@ command, releases, and exits with the command's code.
   An explicit empty `--max-hold ''` is refused.
 - While waiting it prints the holder's pid, age and command once, then every 60 s.
 - Exit codes: 124 max-hold exceeded (stderr says so; a wrapped `timeout` can also exit 124), 73 lock path is not a
-  directory, 64 usage or a bad `--slot` / `--max-hold`.
+  directory, 64 usage or a bad `--slot` / `--max-hold`; with max-hold, a signalled wrapper exits 129 (HUP), 130 (INT),
+  131 (QUIT) or 143 (TERM) after killing the command's group.
 
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,

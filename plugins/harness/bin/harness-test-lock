@@ -14,6 +14,8 @@
 #   With max-hold the command runs in its own process group with no terminal input (stdin is /dev/null when
 #   it is a tty), so a kill -9 of the wrapper's group no longer reaches it; max-hold still bounds it.
 #   ponytail: a command that moves itself to another process group or session escapes the group kill.
+# With max-hold, HUP/INT/QUIT/TERM to the wrapper are forwarded to the command's group (TERM, up to 2 s, KILL);
+#   the wrapper then exits 129/130/131/143.
 # A bad --slot or --max-hold exits 64 before taking the lock.
 # While waiting, prints the holder's pid, age and command once, then every 60 s.
 #
@@ -48,7 +50,7 @@ if [ "${1:-}" = --self-check ]; then
 fi
 usage() { echo "usage: harness-test-lock [--slot <name>] [--max-hold <minutes>] [--] <command> [args...] | --self-check" >&2; exit 64; }
 # New variables are _tl_-prefixed so a caller's exported names neither steer this script nor get clobbered.
-_tl_slot=test
+_tl_slot='test'
 _tl_mh="${HARNESS_TEST_LOCK_MAX_HOLD:-}"
 _tl_mh_flag=
 while [ $# -gt 0 ]; do
@@ -96,7 +98,7 @@ until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; d
     sleep 1
   fi
 done
-_tl_wd= _tl_flag= _tl_child=
+_tl_wd='' _tl_flag='' _tl_child=''
 release() {
   [ -n "$_tl_wd" ] && kill -- -"$_tl_wd" 2>/dev/null
   [ -n "$_tl_flag" ] && rm -f "$_tl_flag"
