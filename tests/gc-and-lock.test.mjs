@@ -148,9 +148,9 @@ describe('harness-worktree-gc --apply --quiet (SessionStart) says what it remove
 
 describe('harness-test-lock (#14)', () => {
   const LOCK_TOOL = join(BIN, 'harness-test-lock');
-  const lockRun = (lock, cmd, extraEnv = {}) =>
+  const lockRun = (lock, cmd, extraEnv = {}, pre = []) =>
     new Promise((resolve) => {
-      const c = spawn(LOCK_TOOL, ['bash', '-c', cmd], { env: { ...process.env, HARNESS_TEST_LOCK: lock, ...extraEnv } });
+      const c = spawn(LOCK_TOOL, [...pre, 'bash', '-c', cmd], { env: { ...process.env, HARNESS_TEST_LOCK: lock, ...extraEnv } });
       let out = '';
       let err = '';
       c.stdout.on('data', (d) => (out += d));
@@ -225,6 +225,85 @@ describe('harness-test-lock (#14)', () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const r = await lockRun(join(t, 'l'), 'echo vitest vitest; exit 0');
     assert.equal(r.status, 0);
+  });
+
+  // #81: a hung holder is bounded, waiters see who holds the lock, builds get their own slot.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const waitFor = async (f, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (existsSync(f)) return;
+    throw new Error(`timed out waiting for ${f}`);
+  };
+
+  it('[#81] --max-hold kills the holder and its process group, releases, and the next waiter runs', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const gpid = join(t, 'gpid');
+    // the grandchild ignores TERM, so only the KILL after the grace period reaches it
+    const holder = lockRun(lock, `bash -c 'trap "" TERM; echo $$ > ${gpid}; sleep 30' & wait`, {}, ['--max-hold', '0.02']);
+    await waitFor(join(lock, 'pid'));
+    await sleep(200);
+    const waiter = lockRun(lock, `touch ${join(t, 'ran')}`);
+    const h = await holder;
+    assert.equal(h.status, 124, h.err);
+    assert.match(h.err, /max-hold/);
+    await waitFor(gpid);
+    assert.ok(!alive(Number(readFileSync(gpid, 'utf8').trim())), 'grandchild killed with the group');
+    const w = await waiter;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(existsSync(join(t, 'ran')), 'the waiter ran');
+    assert.ok(!existsSync(lock), 'lock released');
+    const e = await lockRun(lock, 'sleep 30', { HARNESS_TEST_LOCK_MAX_HOLD: '0.01' });
+    assert.equal(e.status, 124, `env HARNESS_TEST_LOCK_MAX_HOLD honoured: ${e.err}`);
+    assert.ok(!existsSync(lock), 'released after the env max-hold');
+  });
+
+  it('[#81] a waiter prints the holder pid, command and age', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, ': holder-marker-81; sleep 2; :');
+    await waitFor(join(lock, 'pid'));
+    const pid = readFileSync(join(lock, 'pid'), 'utf8').trim();
+    const w = await lockRun(lock, 'exit 0');
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes(`pid ${pid}`), w.err);
+    assert.ok(w.err.includes('holder-marker-81'), `holder command shown: ${w.err}`);
+    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: /, `holder age shown: ${w.err}`);
+  });
+
+  it('[#81] --slot build and the default test slot do not block each other', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const log = join(t, 'log');
+    const body = (n) => `echo start${n} >> ${log}; test -d ${lock}${n === 2 ? '.build' : ''} || echo nolock${n} >> ${log}; sleep 1; echo end${n} >> ${log}`;
+    const [a, b] = await Promise.all([lockRun(lock, body(1)), lockRun(lock, body(2), {}, ['--slot', 'build'])]);
+    assert.deepEqual([a.status, b.status], [0, 0], a.err + b.err);
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    assert.deepEqual(lines.slice(0, 2).sort(), ['start1', 'start2'], lines.join(','));
+    assert.ok(!lines.some((l) => l.startsWith('nolock')), `each slot holds its own path: ${lines.join(',')}`);
+    assert.ok(!existsSync(lock) && !existsSync(`${lock}.build`), 'both released');
+  });
+
+  it('[#81] a bad --slot or --max-hold exits 64 without running the command', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const ran = join(t, 'ran');
+    for (const pre of [['--slot', 'Bad/x'], ['--slot', ''], ['--max-hold', 'abc'], ['--max-hold', '0']]) {
+      const r = await lockRun(lock, `touch ${ran}`, {}, pre);
+      assert.equal(r.status, 64, `${pre.join(' ')}: ${r.err}`);
+      assert.ok(!existsSync(ran), `${pre.join(' ')} ran the command`);
+    }
+    const env = await lockRun(lock, `touch ${ran}`, { HARNESS_TEST_LOCK_MAX_HOLD: 'abc' });
+    assert.equal(env.status, 64, env.err);
+    assert.ok(!existsSync(ran) && !existsSync(lock));
   });
 
   it('--self-check passes', () => {
