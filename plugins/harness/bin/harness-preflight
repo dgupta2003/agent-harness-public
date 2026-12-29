@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// Machine preflight before a fan-out wave (#80): is there room for N more lanes? One line per check,
+// `<ok|warn|fail> <check>: <detail>`, then `recommended lanes: N` last. Exit 2 if any line is `fail`,
+// 64 on a bad flag, else 0. Needs no harness.json: the floors are flags only.
+//
+//   disk      statfs of cwd's filesystem (run it from the main checkout); fail if < lanes x --disk-per-lane
+//   memory    MemAvailable from $HARNESS_MEMINFO (default /proc/meminfo) when readable, else vm_stat
+//             (free + inactive + speculative pages); fail if < lanes x --mem-per-lane; unknown: warn
+//   load      1-min load average / CPU count; fail if > --max-load; unknown: warn
+//   sessions  running `claude` and `node` processes (this one left out); warn if claude > --max-sessions
+//
+//   harness-preflight --lanes=4                  # defaults: --disk-per-lane=2 --mem-per-lane=2 (GB),
+//   harness-preflight --lanes=4 --max-sessions=6 #           --max-load=1.0, no session ceiling
+//   harness-preflight --self-check
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statfsSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import path from 'node:path';
+
+const GB = 1024 ** 3;
+const INT1 = /^[1-9]\d*$/;
+const INT0 = /^\d+$/;
+const POS = /^(\d+(\.\d*)?|\.\d+)$/;
+const FLAGS = {
+  '--lanes': ['lanes', INT1, 'a whole number >= 1'],
+  '--disk-per-lane': ['diskPerLane', POS, 'a number of GB > 0'],
+  '--mem-per-lane': ['memPerLane', POS, 'a number of GB > 0'],
+  '--max-load': ['maxLoad', POS, 'a load-per-CPU ratio > 0'],
+  '--max-sessions': ['maxSessions', INT0, 'a whole number >= 0'],
+};
+
+/** Returns { opts } or { error }. */
+export function parseArgs(argv) {
+  const opts = { lanes: 1, diskPerLane: 2, memPerLane: 2, maxLoad: 1, maxSessions: null };
+  for (const a of argv) {
+    const i = a.indexOf('=');
+    const spec = i > 0 && FLAGS[a.slice(0, i)];
+    if (!spec) return { error: `unknown flag "${a}" (flags: ${Object.keys(FLAGS).join(' ')}, as --name=value)` };
+    const [key, re, want] = spec;
+    const v = a.slice(i + 1);
+    if (!re.test(v) || (re === POS && !(Number(v) > 0))) return { error: `${a.slice(0, i)} needs ${want}, got "${v}"` };
+    opts[key] = Number(v);
+  }
+  return { opts };
+}
+
+/** /proc/meminfo text -> available bytes, or null. */
+export const parseMeminfo = (text) => {
+  const m = text.match(/^MemAvailable:\s+(\d+)\s*kB/m);
+  return m ? Number(m[1]) * 1024 : null;
+};
+
+/** macOS vm_stat text -> (free + inactive + speculative) bytes, or null. */
+export function parseVmStat(text) {
+  const size = text.match(/\(page size of (\d+) bytes\)/);
+  const pages = (name) => Number(text.match(new RegExp(`^Pages ${name}:\\s+(\\d+)\\.`, 'm'))?.[1] ?? NaN);
+  const free = pages('free');
+  const inactive = pages('inactive');
+  if (!size || Number.isNaN(free) || Number.isNaN(inactive)) return null;
+  return (free + inactive + (pages('speculative') || 0)) * Number(size[1]);
+}
+
+/** uptime text -> 1-min load, or null. */
+export const parseLoad = (text) => {
+  const m = text.match(/load averages?:\s*([0-9]+(?:\.[0-9]+)?)/);
+  return m ? Number(m[1]) : null;
+};
+
+/** `ps -A -o pid=,comm=` text -> { claude, node }; exact basename, case-sensitive, selfPid left out. */
+export function parsePs(text, selfPid) {
+  const n = { claude: 0, node: 0 };
+  for (const line of text.split('\n')) {
+    // Split on the first whitespace run only: comm paths can contain spaces.
+    const m = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (!m || Number(m[1]) === selfPid) continue;
+    const base = path.posix.basename(m[2]);
+    if (base === 'claude' || base === 'node') n[base]++;
+  }
+  return n;
+}
+
+/**
+ * Pure decision. m: { cpus, diskGb, memGb, memWhy, load, loadWhy, sessions, sessionsWhy };
+ * a null value is unknown (warn, left out of the recommendation). Returns { lines, code }.
+ */
+export function evaluate(o, m) {
+  const lines = [];
+  const cands = [];
+  const f2 = (x) => x.toFixed(2);
+  if (m.diskGb == null) lines.push(`warn disk: unknown (${m.diskWhy})`);
+  else {
+    const need = o.lanes * o.diskPerLane;
+    lines.push(`${m.diskGb < need ? 'fail' : 'ok'} disk: ${f2(m.diskGb)} GB free, need ${f2(need)}`);
+    cands.push(Math.floor(m.diskGb / o.diskPerLane));
+  }
+  if (m.memGb == null) lines.push(`warn memory: unknown (${m.memWhy})`);
+  else {
+    const need = o.lanes * o.memPerLane;
+    lines.push(`${m.memGb < need ? 'fail' : 'ok'} memory: ${f2(m.memGb)} GB available, need ${f2(need)}`);
+    cands.push(Math.floor(m.memGb / o.memPerLane));
+  }
+  if (m.load == null) lines.push(`warn load: unknown (${m.loadWhy})`);
+  else {
+    const ratio = m.load / m.cpus;
+    lines.push(`${ratio > o.maxLoad ? 'fail' : 'ok'} load: 1-min ${m.load.toFixed(2)} on ${m.cpus} CPUs, ` +
+      `${ratio.toFixed(2)} per CPU, max ${o.maxLoad}`);
+    cands.push(Math.max(0, Math.floor(m.cpus * o.maxLoad - m.load)));
+  }
+  if (m.sessions == null) lines.push(`warn sessions: unknown (${m.sessionsWhy})`);
+  else {
+    const { claude, node } = m.sessions;
+    const over = o.maxSessions != null && claude > o.maxSessions;
+    lines.push(`${over ? 'warn' : 'ok'} sessions: ${claude} claude, ${node} node` +
+      (o.maxSessions != null ? `, max ${o.maxSessions} claude` : ''));
+  }
+  const failed = lines.some((l) => l.startsWith('fail '));
+  const rec = cands.length ? Math.min(...cands) : o.lanes;
+  if (!failed && o.lanes > rec) lines.push(`warn lanes: ${o.lanes} planned, ${rec} recommended`);
+  lines.push(`recommended lanes: ${rec}`);
+  return { lines, code: failed ? 2 : 0 };
+}
+
+const args = process.argv.slice(2);
+
+if (args.includes('--self-check')) {
+  const ok = (cond, msg) => {
+    if (!cond) throw new Error(`self-check failed: ${msg}`);
+  };
+  const D = parseArgs([]).opts;
+  ok(D.lanes === 1 && D.diskPerLane === 2 && D.memPerLane === 2 && D.maxLoad === 1 && D.maxSessions === null, 'defaults');
+  ok(parseArgs(['--lanes=3', '--max-load=1.5', '--disk-per-lane=.5', '--max-sessions=0']).opts.maxSessions === 0, 'good flags');
+  for (const bad of ['--lanes=0', '--lanes=1.5', '--lanes=', '--lanes', '--disk-per-lane=0', '--mem-per-lane=-1',
+    '--max-load=0', '--max-load=abc', '--max-sessions=-1', '--max-sessions=2.5', '--nope=1', 'x'])
+    ok(parseArgs([bad]).error, `rejects ${bad}`);
+  ok(parseMeminfo('MemTotal: 9 kB\nMemAvailable:    2048 kB\n') === 2048 * 1024, 'meminfo');
+  ok(parseMeminfo('MemTotal: 9 kB\n') === null, 'meminfo without MemAvailable');
+  ok(parseVmStat('Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:  10.\n' +
+    'Pages active:  99.\nPages inactive:  20.\nPages speculative:  2.\n') === 32 * 16384, 'vm_stat');
+  ok(parseVmStat('Pages free: 10.\n') === null, 'vm_stat without page size');
+  ok(parseLoad('10:00  up 2 days, 2 users, load averages: 3.25 2.00 1.00') === 3.25, 'macOS uptime');
+  ok(parseLoad(' 10:00:00 up 2 days,  1 user,  load average: 0.50, 0.40, 0.30') === 0.5, 'Linux uptime');
+  ok(parseLoad('garbage') === null, 'uptime unparsable');
+  const ps = parsePs('  7 node\n 11 /opt/a b/claude\n12 claude\n13 Claude\n14 /opt/x/Claude Helper\n' +
+    '15 claude-ios-sim\n16 /usr/bin/disclaimer\n17 /usr/bin/node\n', 7);
+  ok(ps.claude === 2 && ps.node === 1, 'ps counts exact basenames, own pid out');
+  const M = { cpus: 8, diskGb: 100, memGb: 16, load: 2, sessions: { claude: 3, node: 5 } };
+  const e = (o, m) => evaluate({ ...D, ...o }, { ...M, ...m });
+  ok(e({}, {}).code === 0 && e({}, {}).lines.at(-1) === 'recommended lanes: 6', 'ok, load binds at 6');
+  ok(e({ lanes: 9 }, {}).code === 2 && e({ lanes: 9 }, {}).lines.includes('fail memory: 16.00 GB available, need 18.00'),
+    'memory floor fails');
+  ok(e({}, { diskGb: 1 }).code === 2, 'disk floor fails');
+  ok(e({}, { load: 9 }).code === 2 && e({}, { load: 9 }).lines.at(-1) === 'recommended lanes: 0', 'load fails');
+  ok(e({ lanes: 7 }, {}).lines.includes('warn lanes: 7 planned, 6 recommended'), 'planned over recommended warns');
+  ok(e({ maxSessions: 2 }, {}).lines.includes('warn sessions: 3 claude, 5 node, max 2 claude'), 'session ceiling warns');
+  const unk = e({}, { memGb: null, memWhy: 'x', load: null, loadWhy: 'y', sessions: null, sessionsWhy: 'z' });
+  ok(unk.code === 0 && unk.lines.includes('warn memory: unknown (x)') && unk.lines.at(-1) === 'recommended lanes: 50',
+    'unknowns warn and leave the recommendation');
+  console.info('harness-preflight self-check OK');
+  process.exit(0);
+}
+
+const { opts, error } = parseArgs(args);
+if (error) {
+  console.error(`harness-preflight: ${error}`);
+  process.exit(64);
+}
+
+const sh = (cmd, a, env) =>
+  execFileSync(cmd, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, env });
+const m = { cpus: availableParallelism() };
+try {
+  const s = statfsSync(process.cwd());
+  m.diskGb = (s.bavail * s.bsize) / GB;
+} catch (e) {
+  m.diskWhy = e.code ?? e.message;
+}
+const memFile = process.env.HARNESS_MEMINFO || '/proc/meminfo';
+let meminfo = null;
+try {
+  meminfo = readFileSync(memFile, 'utf8');
+} catch {}
+if (meminfo !== null) {
+  const b = parseMeminfo(meminfo);
+  if (b == null) m.memWhy = `no MemAvailable in ${memFile}`;
+  else m.memGb = b / GB;
+} else {
+  try {
+    const b = parseVmStat(sh('vm_stat', []));
+    if (b == null) m.memWhy = 'vm_stat output not understood';
+    else m.memGb = b / GB;
+  } catch {
+    m.memWhy = `no ${memFile} and vm_stat failed`;
+  }
+}
+// uptime rather than os.loadavg(): one source for macOS and Linux that can be replaced on PATH (tests
+// stub it); LC_ALL=C keeps the decimal point a dot.
+try {
+  m.load = parseLoad(sh('uptime', [], { ...process.env, LC_ALL: 'C' }));
+  if (m.load == null) m.loadWhy = 'uptime output not understood';
+} catch {
+  m.loadWhy = 'uptime failed';
+}
+try {
+  m.sessions = parsePs(sh('ps', ['-A', '-o', 'pid=,comm=']), process.pid);
+} catch {
+  m.sessionsWhy = 'ps failed';
+}
+const { lines, code } = evaluate(opts, m);
+console.info(lines.join('\n'));
+process.exit(code);

@@ -103,3 +103,19 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
   `.claude/rules/<role>.md` (role checklists, e.g. `rules/security.md`), the risk-path list.
 - Every `bin/` tool with logic has `--self-check` (pure asserts, no network) and CI runs it.
 - Fail closed where the original did; keep every documented ceiling comment (`ponytail:`).
+
+## Fan-out preflight
+`harness-preflight` checks the machine before a fan-out wave (`/harness:fanout` §1). It prints one
+`ok` / `warn` / `fail` line per check, then `recommended lanes: N` as the last line:
+- disk: free space on the current directory's filesystem, at least lanes x `--disk-per-lane` GB.
+- memory: `MemAvailable` from `$HARNESS_MEMINFO` (default `/proc/meminfo`), else `vm_stat` (free +
+  inactive + speculative pages); at least lanes x `--mem-per-lane` GB. Unreadable: `warn`.
+- load: 1-min load average per CPU at most `--max-load`. Unreadable: `warn`.
+- sessions: running `claude` and `node` processes; `warn` above `--max-sessions` claude processes (the count
+  includes the caller's own session). Never a `fail`.
+
+Flags (`--name=value`), conservative defaults: `--lanes=1`, `--disk-per-lane=2`, `--mem-per-lane=2`,
+`--max-load=1.0`, `--max-sessions` unset (count only). Override them per run; there is no `harness.json`
+key. Exit 2 if any check fails, 64 on a bad flag, else 0. `recommended lanes` is the smallest of free
+disk / `--disk-per-lane`, free memory / `--mem-per-lane` and CPUs x `--max-load` minus the load, over the
+checks it could read.

@@ -57,21 +57,21 @@ test('macOS vm_stat: free + inactive + speculative pages x page size', () => {
   // 4096-byte pages: 131072 + 262144 + 131072 = 524288 pages = 2 GB
   const r = preflight(LOOSE, { vmstat: vmstat(4096, 131072, 262144, 131072) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^ok memory: 2\.0 GB/m);
+  assert.match(r.stdout, /^ok memory: 2\.00 GB/m);
   assert.match(r.stdout, /^recommended lanes: 2$/m);
 });
 
 test('Linux meminfo: MemAvailable wins over vm_stat', () => {
   const r = preflight(LOOSE, { meminfo: meminfo(3 * GB_KB), vmstat: vmstat(4096, 1, 1, 1) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^ok memory: 3\.0 GB/m);
+  assert.match(r.stdout, /^ok memory: 3\.00 GB/m);
   assert.match(r.stdout, /^recommended lanes: 3$/m);
 });
 
 test('memory below lanes x per-lane floor fails, exit 2', () => {
   const r = preflight([...LOOSE, '--lanes=2'], { meminfo: meminfo(GB_KB) });
   assert.equal(r.status, 2, r.stdout);
-  assert.match(r.stdout, /^fail memory: 1\.0 GB/m);
+  assert.match(r.stdout, /^fail memory: 1\.00 GB/m);
   assert.match(r.stdout, /^recommended lanes: 1$/m);
 });
 
