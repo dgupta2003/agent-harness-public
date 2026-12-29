@@ -92,7 +92,8 @@ export function parsePs(text, selfPid) {
 
 /**
  * Pure decision. m: { cpus, diskGb, diskWhy, memGb, memWhy, load, loadWhy, sessions, sessionsWhy };
- * a null value is unknown (warn, left out of the recommendation). Returns { lines, code }.
+ * a null value is unknown (warn, left out of the recommendation), except sessions unknown under
+ * --max-sessions, which fail with 0 lanes. Returns { lines, code }.
  */
 export function evaluate(o, m) {
   const lines = [];
@@ -185,6 +186,10 @@ if (args.length === 1 && args[0] === '--self-check') {
   const unkS = e({ maxSessions: 9 }, { sessions: null, sessionsWhy: 'ps failed' });
   ok(unkS.code === 2 && unkS.lines.includes('fail sessions: unknown (ps failed), max 9 claude') &&
     unkS.lines.at(-1) === 'recommended lanes: 0', 'unknown sessions under a ceiling fail closed');
+  const none = e({ lanes: 3 }, { diskGb: null, diskWhy: 'df failed', memGb: null, memWhy: 'x', load: null, loadWhy: 'y',
+    sessions: null, sessionsWhy: 'z' });
+  ok(none.code === 0 && none.lines.includes('warn disk: unknown (df failed)') && none.lines.at(-1) === 'recommended lanes: 3',
+    'nothing readable and no ceiling recommends --lanes');
   console.info('harness-preflight self-check OK');
   process.exit(0);
 }
