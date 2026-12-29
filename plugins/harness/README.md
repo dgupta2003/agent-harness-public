@@ -106,6 +106,8 @@ command, releases, and exits with the command's code.
   with no terminal input; HUP, INT, QUIT or TERM to the wrapper is forwarded the same way before it exits.
   An explicit empty `--max-hold ''` is refused.
 - While waiting it prints the holder's pid, age and command once, then every 60 s.
+  The command line is shown (up to 200 chars, control characters replaced), so pass secrets in exported env vars,
+  not arguments.
 - Exit codes: 124 max-hold exceeded (stderr says so; a wrapped `timeout` can also exit 124), 73 lock path is not a
   directory, 64 usage or a bad `--slot` / `--max-hold`; with max-hold, a signalled wrapper exits 129 (HUP), 130 (INT),
   131 (QUIT) or 143 (TERM) after killing the command's group.

@@ -296,9 +296,11 @@ describe('harness-test-lock (#14)', () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');
     const ran = join(t, 'ran');
-    for (const pre of [['--slot', 'Bad/x'], ['--slot', ''], ['--max-hold', 'abc'], ['--max-hold', '0']]) {
+    const huge = ['--max-hold', '1000000000000000000000'];
+    for (const pre of [['--slot', 'Bad/x'], ['--slot', ''], ['--max-hold', 'abc'], ['--max-hold', '0'], huge]) {
       const r = await lockRun(lock, `touch ${ran}`, {}, pre);
       assert.equal(r.status, 64, `${pre.join(' ')}: ${r.err}`);
+      assert.equal(r.err.trim().split('\n').length, 1, `one message, no raw shell error: ${r.err}`);
       assert.ok(!existsSync(ran), `${pre.join(' ')} ran the command`);
     }
     const env = await lockRun(lock, `touch ${ran}`, { HARNESS_TEST_LOCK_MAX_HOLD: 'abc' });

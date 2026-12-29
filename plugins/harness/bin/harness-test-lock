@@ -52,7 +52,7 @@ usage() { echo "usage: harness-test-lock [--slot <name>] [--max-hold <minutes>] 
 # New variables are _tl_-prefixed so a caller's exported names neither steer this script nor get clobbered.
 _tl_slot='test'
 _tl_mh="${HARNESS_TEST_LOCK_MAX_HOLD:-}"
-_tl_mh_flag=
+_tl_mh_flag=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --slot) [ $# -ge 2 ] || usage; _tl_slot=$2; shift 2 ;;
@@ -66,10 +66,10 @@ case "$_tl_slot" in
   '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
     echo "harness-test-lock: bad --slot '$_tl_slot' (use [a-z0-9-])" >&2; exit 64 ;;
 esac
-_tl_secs=
+_tl_secs=''
 if [ -n "$_tl_mh" ] || [ -n "$_tl_mh_flag" ]; then
   _tl_secs=$(awk -v m="$_tl_mh" 'BEGIN { if (m !~ /^[0-9]+(\.[0-9]+)?$/) exit 1; s = m * 60; c = int(s); if (c < s) c++; print c }')
-  [ -n "$_tl_secs" ] && [ "$_tl_secs" -ge 1 ] ||
+  [ -n "$_tl_secs" ] && [ "$_tl_secs" -ge 1 ] 2>/dev/null ||
     { echo "harness-test-lock: bad --max-hold '$_tl_mh' (minutes, at least 1 s)" >&2; exit 64; }
 fi
 
@@ -87,8 +87,8 @@ until mkdir -p "$L" 2>/dev/null && ( set -C; echo $$ > "$L/pid" ) 2>/dev/null; d
     mv "$L" "$L.stale.$$" 2>/dev/null && { rm -f "$L.stale.$$/pid"; rmdir "$L.stale.$$" 2>/dev/null; }
   else
     if [ $((waited % 60)) = 0 ]; then
-      _tl_cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | cut -c 1-200)
-      _tl_m=$(date -r "$L/pid" +%s 2>/dev/null) && _tl_a=$(($(date +%s) - _tl_m)) || _tl_a=
+      _tl_cmd=$(ps -ww -o args= -p "${p:-0}" 2>/dev/null | head -n 1 | LC_ALL=C tr -c '[:print:]\n' '?' | cut -c 1-200)
+      _tl_m=$(date -r "$L/pid" +%s 2>/dev/null) && _tl_a=$(($(date +%s) - _tl_m)) || _tl_a=''
       if [ -z "$_tl_a" ]; then _tl_a='?'
       elif [ "$_tl_a" -lt 60 ]; then _tl_a="${_tl_a}s"
       else _tl_a=$(printf '%dm%02ds' $((_tl_a / 60)) $((_tl_a % 60))); fi
@@ -139,7 +139,7 @@ if [ -s "$_tl_flag" ]; then
   # let TERM, grace and KILL finish (a signal meanwhile runs _tl_stop, which ends the same way):
   # nothing in the group outlives the lock
   wait "$_tl_wd"
-  _tl_wd=
+  _tl_wd=''
   echo "harness-test-lock: $* exceeded --max-hold $_tl_mh min (${_tl_secs}s); killed its process group" >&2
   exit 124
 fi
