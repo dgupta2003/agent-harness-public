@@ -1380,28 +1380,31 @@ describe('retro-capture-nudge', { timeout: 30000 }, () => {
   };
   const cfg = { ...BASE, contextSource: 'CONTEXT.md', retro: { paths: ['src/'] } };
 
-  it('changed retro.paths => Stop additionalContext JSON, exit 0, then silent for the session', async () => {
+  // A user-visible systemMessage only: additionalContext would continue the turn, and in `claude -p`
+  // the model's reply to the nudge would replace the session's real final result.
+  it('changed retro.paths => top-level systemMessage (no hookSpecificOutput), exit 0, then silent', async () => {
     const { run } = stop(retroProject('retro-dirty', cfg));
     const r = await run();
     assert.equal(r.status, 0);
     const out = JSON.parse(r.stdout);
-    assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
-    assert.match(out.hookSpecificOutput.additionalContext, /\[retro\]/);
-    assert.match(out.hookSpecificOutput.additionalContext, /`CONTEXT\.md`/);
-    assert.match(out.hookSpecificOutput.additionalContext, /once per session/);
+    assert.deepEqual(Object.keys(out), ['systemMessage']);
+    assert.equal(out.hookSpecificOutput, undefined);
+    assert.match(out.systemMessage, /^\[retro\]/);
+    assert.match(out.systemMessage, /`CONTEXT\.md`/);
+    assert.match(out.systemMessage, /once per session/);
     assert.equal(out.decision, undefined);
     const again = await run();
     assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
   });
 
-  it('config values reach the model without control chars and capped at 2000 chars', async () => {
+  it('config values reach the user without control chars and capped at 2000 chars', async () => {
     const root = retroProject('retro-ctrl', {
       ...cfg,
       contextSource: 'CTX\u001b[2J\u0007' + 'x'.repeat(3000),
     });
     const r = await stop(root).run();
     assert.equal(r.status, 0);
-    const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    const text = JSON.parse(r.stdout).systemMessage;
     assert.doesNotMatch(text, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
     assert.match(text, /^\[retro\]/);
     assert.ok(text.length <= 2001, String(text.length));
@@ -1421,13 +1424,13 @@ describe('retro-capture-nudge', { timeout: 30000 }, () => {
     assert.throws(() => readFileSync(sentinel));
   });
 
-  it('invalid config => JSON warning once, then silent', async () => {
+  it('invalid config => systemMessage warning once (no hookSpecificOutput), then silent', async () => {
     const { run } = stop(retroProject('retro-bad', '{ not json'));
     const r = await run();
     assert.equal(r.status, 0);
     const out = JSON.parse(r.stdout);
-    assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
-    assert.match(out.hookSpecificOutput.additionalContext, /\[retro\] WARNING/);
+    assert.deepEqual(Object.keys(out), ['systemMessage']);
+    assert.match(out.systemMessage, /^\[retro\] WARNING/);
     const again = await run();
     assert.deepEqual({ s: again.status, o: again.stdout }, { s: 0, o: '' });
   });
@@ -1451,7 +1454,7 @@ describe('retro-capture-nudge', { timeout: 30000 }, () => {
     }).stdout.trim();
     writeFileSync(
       join(dir, 'python3'),
-      `#!/usr/bin/env bash\ncase "$*" in *hookSpecificOutput*) exit 1 ;; esac\nexec "${real}" "$@"\n`
+      `#!/usr/bin/env bash\ncase "$*" in *json.dumps*) exit 1 ;; esac\nexec "${real}" "$@"\n`
     );
     chmodSync(join(dir, 'python3'), 0o755);
     const broken = { PATH: `${dir}:${process.env.PATH}` };
@@ -1464,7 +1467,7 @@ describe('retro-capture-nudge', { timeout: 30000 }, () => {
       assert.deepEqual({ s: r.status, o: r.stdout }, { s: 0, o: '' }, name);
       assert.throws(() => readFileSync(sentinel), name);
       const ok = await run();
-      assert.match(JSON.parse(ok.stdout).hookSpecificOutput.additionalContext, want, name);
+      assert.match(JSON.parse(ok.stdout).systemMessage, want, name);
     }
   });
 });
