@@ -344,6 +344,23 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(ran));
   });
 
+  it('[#81] the waiter report strips control characters from the holder command', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    // macOS and procps ps already escape control bytes; a ps that passes argv through raw must not
+    // reach the waiter's terminal (an OSC title sequence here)
+    const bin = join(t, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ps'), "#!/bin/bash\nprintf 'bash -c esc-marker-81 \\033]0;pwn\\007 tail\\n'\n", { mode: 0o755 });
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, 'sleep 2');
+    await waitFor(join(lock, 'pid'));
+    const w = await lockRun(lock, 'exit 0', { PATH: `${bin}:${process.env.PATH}` });
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes('esc-marker-81'), `holder command shown: ${JSON.stringify(w.err)}`);
+    assert.ok(!/[\x1b\x07]/.test(w.err), `no terminal escape bytes: ${JSON.stringify(w.err)}`);
+  });
+
   it('--self-check passes', () => {
     assert.equal(spawnSync(LOCK_TOOL, ['--self-check']).status, 0);
   });
