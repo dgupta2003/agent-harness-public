@@ -37,10 +37,11 @@ external review and the wave that followed it.
   message. (#53, #57)
 - Session banner: more vertical-bar look-alikes and double bars (`⎪`, `‖`, `║`, dandas, …) show as `¦`. Text
   that uses them as punctuation shows `¦` too. (#51, #58)
-- The retro nudge reaches the model (Stop `additionalContext`) and the invalid-config warning with it; the
-  text has control characters other than tab and newline stripped and is cut after 2000 characters (then `…`).
-  Either one continues the turn once per session: the nudge when `retro.paths` changed, the warning whenever the
-  config is invalid, read-only sessions included. (#67)
+- The retro nudge and its invalid-config warning are now a user-visible Stop `systemMessage` (before, plain
+  stdout that reached no one). They never continue the turn, so a `claude -p` session's final result stays the
+  task's own answer; Claude itself does not see the nudge, so ask it to capture what the nudge names. Once per
+  session; control characters other than tab and newline are stripped and the text is cut after 2000 characters
+  (then `…`). In plain-text `claude -p` output the message may show nowhere. (#67, #83)
 - `secret-scan` warns on Stripe `sk_live_`/`rk_live_`, Azure `AccountKey=` and GCP service-account JSON. It
   scans typed prompts only and only warns; words such as `disk_live_…` may warn. (#67)
 - `/harness:code-review`: reviewers do not report whether a file is a gate change; only the orchestrator
@@ -71,10 +72,9 @@ external review and the wave that followed it.
   The hardened profile is opt-in: copy it over `settings.json` and start Claude Code at the project root.
 
 **Known limitations** (open issues)
-- Not verified in a live session: Claude Code honouring `onFailure: block` (the 2.1.325 CLI carries the logic);
-  what versions before 2.1.295 do with the key; `/reload-plugins` clearing a vanished-folder lockout; and the Stop
-  nudge's extra turn in `claude -p` and fan-out sessions (the last message may be the reply to the nudge). These
-  rest on the docs and the CLI's own validation.
+- Verified live on Claude Code 2.1.325: a hung (timed-out) or crashed `guard-write` blocks the Write and a
+  healthy one allows it; the retro nudge leaves a `claude -p` result intact. Not verified: what versions before
+  2.1.295 do with `onFailure`, and `/reload-plugins` clearing a vanished-folder lockout.
 - `harness-audit` checks `guard-write`'s `Edit` and `Write` wiring only, not NotebookEdit or `onFailure` (#77).
 - A fake `python3` earlier on Claude Code's `PATH` can still answer for `guard-write` and `merge-gate`
   (accepted: writing into a `PATH` folder already means arbitrary code execution). `retro-capture-nudge`,
