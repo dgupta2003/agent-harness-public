@@ -258,7 +258,7 @@ test('plugin README documents harness-preflight in its own section after the Con
 });
 
 test('harness-preflight header: unreadable disk fails with 0 lanes, no --lanes fallback, --max-load=2.0', () => {
-  const s = flat('plugins/harness/bin/harness-preflight');
+  const s = readFileSync(TOOL, 'utf8').replace(/^\/\/\s*/gm, '').replace(/\s+/g, ' ');
   const h = s.slice(0, s.indexOf('import '));
   assert.match(h, /disk statfs[^.]*; unknown: fail \(0 lanes\)/);
   assert.doesNotMatch(h, /none readable/);
