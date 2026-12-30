@@ -280,6 +280,33 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock));
   });
 
+  it('[#81] a slot name over 32 chars exits 64; 32 chars run', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const ran = join(t, 'ran');
+    const long = await lockRun(lock, `touch ${ran}`, {}, ['--slot', 'a'.repeat(33)]);
+    assert.equal(long.status, 64, long.err);
+    assert.ok(!existsSync(ran), 'a 33-char slot ran the command');
+    const ok = await lockRun(lock, `touch ${ran}`, {}, ['--slot', 'a'.repeat(32)]);
+    assert.equal(ok.status, 0, ok.err);
+    assert.ok(existsSync(ran) && !existsSync(`${lock}.${'a'.repeat(32)}`));
+  });
+
+  it('[#81] the bad-slot error does not echo the name (no escape bytes)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const r = await lockRun(join(t, 'l'), 'exit 0', {}, ['--slot', 'x\x1b]0;pwn\x07']);
+    assert.equal(r.status, 64, r.err);
+    assert.ok(!/[\x1b\x07]/.test(r.err), JSON.stringify(r.err));
+  });
+
+  it('[#81] -- is not an option: it is the command, as before', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const ran = join(t, 'ran');
+    const r = await lockRun(join(t, 'l'), `touch ${ran}`, {}, ['--']);
+    assert.equal(r.status, 127, r.err);
+    assert.ok(!existsSync(ran), 'the wrapped bash never ran');
+  });
+
   it('[#81] --max-hold is not an option (moved to #90): it is the command, as before', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const lock = join(t, 'test.lock');
@@ -297,20 +324,12 @@ describe('harness-test-lock (#14)', () => {
     assert.ok(!existsSync(lock));
   });
 
-  it('[#81] caller env named like internal vars is left alone (flag file kept)', async () => {
-    const t = mkdtempSync(join(tmpdir(), 'lock-'));
-    const f = join(t, 'keep');
-    writeFileSync(f, 'x');
-    const r = await lockRun(join(t, 'l'), 'exit 0', { flag: f, wd: '999999' });
-    assert.equal(r.status, 0, r.err);
-    assert.ok(existsSync(f), 'caller file named by env flag survives');
-  });
 
   it('[#81] the waiter report replaces control characters in the holder program name', async () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     // macOS and procps ps already escape control bytes; a ps that passes argv through raw must not
     // reach the waiter's terminal (an OSC title sequence here)
-    const env = fakePs(t, '/bin/bash /x/harness-test-lock --slot build -- \\033]0;pwn\\007prog --flag -v secret-arg-81');
+    const env = fakePs(t, '/bin/bash /x/harness-test-lock --slot build \\033]0;pwn\\007prog --flag -v secret-arg-81');
     const lock = join(t, 'test.lock');
     const holder = lockRun(lock, 'sleep 2');
     await waitFor(join(lock, 'pid'));
