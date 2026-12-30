@@ -2,15 +2,15 @@
 # One test / emulator run per slot on the machine at a time (#14). Replaces `pgrep -f vitest` checks, which
 # match their own shell whenever the check shares a command line with the run.
 #
-#   harness-test-lock [--slot <name>] [--] <command> [args...]   wait for the lock, run the command, release,
-#                                                                 exit with its code
+#   harness-test-lock [--slot <name>] <command> [args...]   wait for the lock, run the command, release,
+#                                                            exit with its code
 #   harness-test-lock --self-check
 #
 # --slot <name>: separate locks, e.g. `--slot build`, so a build and a test run never block each other.
-#   Default `test` (the lock path below); any other slot locks "<path>.<name>". Names: [a-z0-9-] only;
-#   a bad name exits 64 before taking the lock.
+#   Default `test` (the lock path below); any other slot locks "<path>.<name>". Names: [a-z0-9-], at most
+#   32 chars; a bad name exits 64 before taking the lock.
 # While waiting, prints the holder's pid, age and the basename of the program it wraps (e.g. `node`) once,
-#   then every 60 s; no flags or arguments. Non-printable and non-ASCII bytes show as `?`.
+#   then every 60 s; no flags or arguments. Control and non-ASCII bytes are escaped (by `ps` or shown as `?`).
 #
 # Lock: a directory at $HARNESS_TEST_LOCK, default "${TMPDIR:-/tmp}/harness.testlock", whose pid file
 # holds THIS process's pid (alive for the whole run). The pid file is the lock: bash noclobber creates it
@@ -31,7 +31,6 @@ _tl_prog() {
     if (i > NF) { n = $1; sub(/.*\//, "", n); print n; exit }
     for (i++; i <= NF; ) {
       if ($i == "--slot") i += 2
-      else if ($i == "--") { i++; break }
       else break
     }
     if (i > NF) exit
@@ -40,7 +39,7 @@ _tl_prog() {
 }
 
 if [ "${1:-}" = --self-check ]; then
-  [ "$(echo 'bash /a/harness-test-lock --slot build -- /usr/bin/node --test -x secret' | _tl_prog)" = 'node' ] &&
+  [ "$(echo 'bash /a/harness-test-lock --slot build /usr/bin/node --test -x secret' | _tl_prog)" = 'node' ] &&
     [ "$(echo '/usr/local/bin/vitest run secret' | _tl_prog)" = 'vitest' ] ||
     { echo "self-check: holder program name wrong" >&2; exit 1; }
   t=$(mktemp -d) || exit 1
@@ -58,20 +57,19 @@ if [ "${1:-}" = --self-check ]; then
   echo "harness-test-lock self-check ok"
   exit 0
 fi
-usage() { echo "usage: harness-test-lock [--slot <name>] [--] <command> [args...] | --self-check" >&2; exit 64; }
+usage() { echo "usage: harness-test-lock [--slot <name>] <command> [args...] | --self-check" >&2; exit 64; }
 # New variables are _tl_-prefixed so a caller's exported names neither steer this script nor get clobbered.
 _tl_slot='test'
 while [ $# -gt 0 ]; do
   case "$1" in
     --slot) [ $# -ge 2 ] || usage; _tl_slot=$2; shift 2 ;;
-    --) shift; break ;;
     *) break ;;
   esac
 done
 [ $# -gt 0 ] || usage
 case "$_tl_slot" in
-  '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
-    echo "harness-test-lock: bad --slot '$_tl_slot' (use [a-z0-9-])" >&2; exit 64 ;;
+  '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | ?????????????????????????????????*)   # 33+ chars
+    echo "harness-test-lock: bad --slot (use [a-z0-9-], at most 32 chars)" >&2; exit 64 ;;
 esac
 
 L="${HARNESS_TEST_LOCK:-${TMPDIR:-/tmp}/harness.testlock}"
