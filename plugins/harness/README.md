@@ -96,22 +96,14 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
   cannot read: `python3` missing, bad JSON, the wrong shape, two different paths.
 
 ### 3c. Machine-wide run lock: `harness-test-lock`
-`harness-test-lock [--slot <name>] [--max-hold <minutes>] [--] <command> [args...]` waits for the lock, runs the
-command, releases, and exits with the command's code.
+`harness-test-lock [--slot <name>] [--] <command> [args...]` waits for the lock, runs the command, releases, and
+exits with the command's code.
 - Lock path: `$HARNESS_TEST_LOCK`, default `${TMPDIR:-/tmp}/harness.testlock`. A dead holder's lock is taken over.
 - `--slot <name>` (default `test`, `[a-z0-9-]` only): slot `test` locks the path itself, any other slot locks
   `<path>.<name>`, so `--slot build` and test runs never block each other.
-- `--max-hold <minutes>` (default env `HARNESS_TEST_LOCK_MAX_HOLD`, off when unset): past it the command's process
-  group gets TERM, then KILL after a grace of max(1, 4 - depth) s, and the lock is released. The depth comes from
-  `HARNESS_TEST_LOCK_DEPTH`, which a max-hold wrapper raises by one for its command, so a nested max-hold wrapper
-  cleans up before the outer KILL. The command then runs in its own process group with no terminal input; HUP,
-  INT, QUIT or TERM to the wrapper is forwarded the same way before it exits. An explicit empty `--max-hold ''` and
-  more than 525600 minutes (a year) are refused.
-- While waiting it prints the holder's pid, age and the basename of the program it wraps (e.g. `node`), no flags
-  or arguments, once, then every 60 s. Non-printable and non-ASCII bytes show as `?`.
-- Exit codes: 124 max-hold exceeded (stderr says so; a wrapped `timeout` can also exit 124), 73 lock path is not a
-  directory, 64 usage or a bad `--slot` / `--max-hold`; with max-hold, a signalled wrapper exits 129 (HUP), 130 (INT),
-  131 (QUIT) or 143 (TERM) after killing the command's group.
+- While waiting it prints the holder's pid, age and the basename of the program it wraps (e.g. `node`), never its
+  flags or arguments, once, then every 60 s. Non-printable and non-ASCII bytes show as `?`.
+- Exit codes: 73 lock path is not a directory, 64 usage or a bad `--slot`.
 
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
