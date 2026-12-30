@@ -14,8 +14,8 @@ const TOOL = join(root, 'plugins/harness/bin/harness-preflight');
 const GB_KB = 1024 * 1024;
 
 // opts: vmstat (text, or null = vm_stat exits 1), meminfo (text, or null = missing file),
-// load (number for uptime), ps (lines), psExit.
-function preflight(args, { vmstat = null, meminfo = null, load = 0, ps = [], psExit = 0 } = {}) {
+// load (number for uptime), ps (lines), psExit, cwdGone (run from a directory removed first: statfs fails).
+function preflight(args, { vmstat = null, meminfo = null, load = 0, ps = [], psExit = 0, cwdGone = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'preflight-'));
   const stub = (name, body) => {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
@@ -32,10 +32,13 @@ function preflight(args, { vmstat = null, meminfo = null, load = 0, ps = [], psE
   stub('ps', `echo "$PPID /usr/local/bin/node"; cat "${join(dir, 'ps.txt')}"; exit ${psExit}`);
   const memPath = join(dir, 'meminfo');
   if (meminfo !== null) writeFileSync(memPath, meminfo);
-  return spawnSync(process.execPath, [TOOL, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HARNESS_MEMINFO: memPath },
-  });
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HARNESS_MEMINFO: memPath };
+  if (cwdGone) {
+    const gone = mkdtempSync(join(tmpdir(), 'preflight-gone-'));
+    return spawnSync('/bin/sh', ['-c', 'cd "$1" && rmdir "$1" && shift && exec "$@"', '_', gone, process.execPath, TOOL, ...args],
+      { encoding: 'utf8', env });
+  }
+  return spawnSync(process.execPath, [TOOL, ...args], { encoding: 'utf8', env });
 }
 
 const vmstat = (pageSize, free, inactive, spec) =>
@@ -86,6 +89,20 @@ test('disk below floor fails, exit 2', () => {
   const r = preflight(['--disk-per-lane=1000000000', '--max-load=100000'], { meminfo: meminfo(64 * GB_KB) });
   assert.equal(r.status, 2, r.stdout);
   assert.match(r.stdout, /^fail disk: /m);
+});
+
+test('unreadable disk (cwd removed) fails disk: unknown and recommends 0 lanes, exit 2 (#88)', () => {
+  const r = preflight(LOOSE, { meminfo: meminfo(4 * GB_KB), cwdGone: true });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /^fail disk: unknown \(\w+\)$/m);
+  assert.match(r.stdout, /^recommended lanes: 0$/m);
+});
+
+test('default --max-load is 2.0 per CPU: 1.5 per CPU passes (#89)', () => {
+  const cpus = availableParallelism();
+  const r = preflight(['--disk-per-lane=0.001', '--mem-per-lane=1'], { meminfo: meminfo(64 * GB_KB), load: cpus * 1.5 });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^ok load: [^\n]*, max 2$/m);
 });
 
 const PS = [
@@ -212,6 +229,7 @@ test('fanout §1 Preflight runs harness-preflight, not --check-free alone', () =
   assert.match(p1, /harness-preflight --lanes=<lanes>/);
   assert.match(p1, /at most the `recommended lanes`[^.]*whatever the exit code/);
   assert.match(p1, /`warn lanes:`/);
+  assert.match(p1, /harness-preflight --lanes=<lanes>(?:(?!- \[ \]).)*`--max-load=<n>`/);
   assert.doesNotMatch(p1, /--check-free/);
   // One bullet: the stop rule sits in the harness-preflight bullet, before the next checkbox.
   assert.match(p1, /harness-preflight --lanes=<lanes>(?:(?!- \[ \]).)*no `recommended lanes` line[^.]*64[^.]*stop: do not fan out/);
@@ -228,9 +246,10 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /64/);
   assert.match(sec, /own session/);
   assert.match(sec, /`warn lanes: N planned, M recommended`/);
-  assert.match(sec, /- disk: (?:(?!- memory:).)*Unreadable: `warn`/);
+  assert.match(sec, /- disk: (?:(?!- memory:).)*Unreadable: `fail` and 0 lanes/);
   assert.match(sec, /floored at 0/);
-  assert.match(sec, /no check readable and no `--max-sessions` ceiling[^.]*`--lanes`/);
+  assert.doesNotMatch(sec, /no check readable/);
+  assert.match(sec, /`--max-load=2\.0`/);
   assert.doesNotMatch(sec, /Never a `fail`/);
   assert.match(sec, /`recommended lanes` is the smallest of[^.]*when `--max-sessions` is set[^.]*claude/);
   assert.match(sec, /`MemAvailable` from `\$HARNESS_MEMINFO` \(default `\/proc\/meminfo`\) when readable/);
@@ -238,9 +257,12 @@ test('plugin README documents harness-preflight in its own section after the Con
   assert.match(sec, /`ps` failing: `warn`, or `fail` and 0 lanes when `--max-sessions` is set/);
 });
 
-test('harness-preflight header: --lanes only when nothing is readable and no --max-sessions ceiling', () => {
+test('harness-preflight header: unreadable disk fails with 0 lanes, no --lanes fallback, --max-load=2.0', () => {
   const s = flat('plugins/harness/bin/harness-preflight');
-  assert.match(s.slice(0, s.indexOf('import ')), /none readable and no --max-sessions: --lanes/);
+  const h = s.slice(0, s.indexOf('import '));
+  assert.match(h, /disk statfs[^.]*; unknown: fail \(0 lanes\)/);
+  assert.doesNotMatch(h, /none readable/);
+  assert.match(h, /--max-load=2\.0/);
 });
 
 test('harness-worktree-gc --check-free comment does not call itself the pre-fan-out gate', () => {
