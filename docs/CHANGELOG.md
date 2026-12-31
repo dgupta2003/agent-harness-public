@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0 — unreleased
+A session-size rule: long sessions hand over to a new one before their context runs out.
+
+- `/harness:handoff` has a "Session size" section. From 80% context a session starts no new task, stage or lane and
+  writes its handoff; by 85% the work continues in a new session. It gives the steps for a child session, the
+  orchestrator and a subagent, and how to measure in the desktop app and in a terminal. `/harness:task` and
+  `/harness:fanout` point to it.
+- New `session-size` hook (PostToolUse) reminds Claude at 80% and at 85% of the model's context window. It needs
+  Claude Code 2.1.345 or later, where hook input carries the window size; older versions get no reminder. It never
+  blocks a call.
+- Known limit: the hook cannot see where a session auto-compacts. A session that compacts below 80% of the model's
+  window (by default near 400K tokens on 1M-token models) gets no reminder, so the rule tells sessions to measure.
+
 ## 0.9.0 — 2026-12-24
 Gates that fail closed, one escape format across the tools, hardened example settings, and fixes from an
 external review and the wave that followed it.

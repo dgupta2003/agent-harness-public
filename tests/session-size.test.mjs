@@ -36,7 +36,7 @@ const setup = ({ config = '{"prefix":"t","trunk":"main"}' } = {}) => {
     };
     const r = spawnSync(process.execPath, [HOOK], {
       cwd, input: typeof input === 'string' ? input : JSON.stringify(payload), encoding: 'utf8',
-      env: { ...process.env, HOME: home, USERPROFILE: home },
+      env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: '' },
     });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stderr, '');
