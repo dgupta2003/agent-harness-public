@@ -74,6 +74,7 @@ try {
   fs.mkdirSync(dir, { recursive: true });
   // wx: created or it throws. Parallel tool calls give one reminder; a symlink is never followed.
   fs.closeSync(fs.openSync(sentinel(level), 'wx'));
+  if (level === 85) fs.closeSync(fs.openSync(sentinel(80), 'a')); // the 80% reminder is now moot
 
   const due =
     level === 85
@@ -82,7 +83,9 @@ try {
   const additionalContext =
     `This session's context is at ${pct}% of its ${size}-token window (${tokens} tokens). ` +
     `The harness session-size rule applies: ${due} The steps are in the /harness:handoff skill, section "Session size".`;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
+  const out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
+  if (off.status !== 0) out.systemMessage = '[session-size] WARNING: .claude/harness.json could not be read; run harness-config doctor';
+  process.stdout.write(JSON.stringify(out));
 } catch {
   // swallow: never block the session
 }

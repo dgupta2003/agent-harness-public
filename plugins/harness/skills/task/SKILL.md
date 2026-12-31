@@ -64,8 +64,8 @@ Exit 2 (the list is missing) counts as RISK too.
 ## Token discipline (applies to every stage; never weakens a gate)
 - **Fresh session per phase.** Starting from a long prior session? Suggest `/compact` or a fresh
   session first; cold-start re-orients from the context fragments cheaply.
-- **Session size.** Before each stage, check this session's context. From 80%, follow "Session size" in the
-  `/harness:handoff` skill instead of starting the stage.
+- **Session size.** Before each stage, check this session's context against "Session size" in the
+  `/harness:handoff` skill.
 - **Delegate with pointers, not paste.** Give each subagent the branch + the diff + "load
   `<contextDir>/INDEX.md` and fragment `<X>`"; do **not** re-paste the data model / invariants
   inline: the fragments exist precisely so context isn't duplicated per subagent. When a later

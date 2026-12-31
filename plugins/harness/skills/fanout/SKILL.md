@@ -44,9 +44,8 @@ conflict rules, branches never to delete, wave-end cleanup) are under `## Fan-ou
   don't improvise. Existing rules win where they disagree (Security floor,
   HIGH loop-back, sibling search, `gap:`: see `/harness:task` and finding-tags.md), except that a gate
   change always asks first."
-- Every lane brief also says: "from 80% context, follow Session size in the `/harness:handoff` skill". The same
-  rule holds for you: check your own context and each lane's before you dispatch, and replace a full session as
-  it describes.
+- Every lane brief also says: "follow Session size in the `/harness:handoff` skill". It holds for you too: check
+  your own context and each lane's before you dispatch.
 
 ## 3. Test lock (one test / emulator run on the machine at a time)
 Wrap every test or emulator run in `harness-test-lock`: it waits for the machine-wide lock, runs the

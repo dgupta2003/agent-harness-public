@@ -159,6 +159,6 @@ test('session size: the rule is in the handoff skill, task and fanout point to i
   for (const skill of ['task', 'fanout']) {
     const s = read(`skills/${skill}/SKILL.md`);
     assert.match(s, /[Ss]ession [Ss]ize"? in the `\/harness:handoff` skill/);
-    assert.doesNotMatch(s, /85%/);
+    assert.doesNotMatch(s, /8[05]%/);
   }
 });

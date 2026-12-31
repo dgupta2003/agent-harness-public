@@ -41,15 +41,18 @@ every child session. Never plan on auto-compact, or on working until "Prompt is 
   reminder does not mean there is room.
 
 **Child session**
-1. The child commits and pushes, then writes its handoff: branch, head sha, stage, what is left, traps.
+1. The child commits, and pushes if it is its turn (`/harness:fanout` section 4). It writes its handoff: branch,
+   head sha, stage, what is left, what is not pushed, traps.
 2. It tells the orchestrator where the handoff is and at what percentage it stopped, then stops. It writes
    nothing more to the worktree.
 3. The orchestrator starts a fresh session on the same branch and worktree, with the handoff in its brief.
-   If a session cannot be started in that worktree, the old session frees the branch first
-   (`git switch --detach`) and the new one checks the branch out in its own worktree.
-4. The orchestrator confirms the new session picked up (it names the branch, head sha and next step), then
-   archives the old one. Archiving can delete the old session's worktree: while the new session works in it,
-   only stop the old one, and archive it when the new one is done.
+   Only if the app cannot start a session in that worktree: ask the old session for one last command,
+   `git switch --detach`, and have the new one check the branch out in its own worktree. `harness-lane` did not
+   prepare that one, so the new session first installs the dependencies and runs `harness-gen-context`.
+4. The new session names the branch, head sha and next step, and deletes the handoff file once it has read it
+   (left in the lane, an ignored file stops `harness-worktree-gc` from removing the merged worktree).
+5. With that confirmed, the orchestrator archives the old session. Archiving can delete the old session's
+   worktree: while the new session works in it, only stop the old one, and archive it when the new one is done.
 
 Only one session writes to a worktree at a time.
 
@@ -59,6 +62,7 @@ Only one session writes to a worktree at a time.
 3. Tell every running child the new orchestrator's address.
 4. Tell the owner which session coordinates now, then stop coordinating: no more dispatches, pushes or merges.
 
-If you cannot start a session yourself, print the handoff as a prompt and ask the owner to start it.
+**No tool to start a session** (a terminal, for example): print the handoff as a prompt and ask the owner to start
+the new session with it, for a child or for the orchestrator.
 
 **Subagent:** it cannot switch. Give it a smaller piece, and split what is left over several subagents.

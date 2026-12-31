@@ -118,6 +118,7 @@ context fell below 80% in between.
 - It measures the model's window. The hook input does not say where the session auto-compacts, so a session that
   compacts below 80% of the model's window (by default near 400K tokens on 1M-token models) gets no reminder.
 - Silent in subagents (they cannot switch) and in projects without `harness.json`. It never blocks: any error exits 0.
+- With an invalid `harness.json` it still reminds, and adds a config warning for the user.
 - State: empty files `<session id>.80` / `.85` in `~/.claude/metrics/session-size/`.
 
 ### 4. Rules
