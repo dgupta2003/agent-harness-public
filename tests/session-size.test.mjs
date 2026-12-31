@@ -28,7 +28,9 @@ const setup = ({ config = '{"prefix":"t","trunk":"main"}' } = {}) => {
   spawnSync('git', ['init', '-q', cwd]);
   if (config !== null) writeFileSync(join(cwd, '.claude/harness.json'), config);
   const transcript = join(dir, 't.jsonl');
+  let warned;
   const run = (lines, input = {}) => {
+    warned = undefined;
     if (lines) writeFileSync(transcript, lines.join('\n') + '\n');
     const payload = {
       session_id: 's1', transcript_path: transcript, cwd, hook_event_name: 'PostToolUse',
@@ -41,11 +43,12 @@ const setup = ({ config = '{"prefix":"t","trunk":"main"}' } = {}) => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stderr, '');
     if (!r.stdout) return '';
-    const out = JSON.parse(r.stdout).hookSpecificOutput;
+    const { systemMessage, hookSpecificOutput: out } = JSON.parse(r.stdout);
+    warned = systemMessage;
     assert.equal(out.hookEventName, 'PostToolUse');
     return out.additionalContext;
   };
-  return { dir, home, run };
+  return { dir, home, run, warning: () => warned };
 };
 
 test('reminds once at 80% and once more at 85%, from the reported window', () => {
@@ -72,6 +75,21 @@ test('reminds again after the context dropped below 80%', () => {
   assert.notEqual(run([usageLine(172000)]), '');
   assert.equal(run([usageLine(40000)]), '');
   assert.notEqual(run([usageLine(172000)]), '');
+});
+
+test('a jump straight past 85% does not bring the 80% reminder later', () => {
+  const { run } = setup();
+  assert.match(run([usageLine(172000)]), /From 85%/);
+  assert.equal(run([usageLine(168000)]), '');
+});
+
+test('an invalid harness.json: still reminds, and warns about the config', () => {
+  const bad = setup({ config: '{"prefix":"t"}' });
+  assert.match(bad.run([usageLine(160000)]), /80%/);
+  assert.match(bad.warning(), /harness-config doctor/);
+  const ok = setup();
+  ok.run([usageLine(160000)]);
+  assert.equal(ok.warning(), undefined);
 });
 
 test('sessions are independent', () => {
