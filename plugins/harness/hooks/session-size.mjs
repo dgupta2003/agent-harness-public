@@ -67,14 +67,13 @@ try {
     for (const l of LEVELS) fs.rmSync(sentinel(l), { force: true }); // compacted: remind again next time
     process.exit(0);
   }
-  if (fs.existsSync(sentinel(level))) process.exit(0);
+  if (LEVELS.some((l) => l >= level && fs.existsSync(sentinel(l)))) process.exit(0); // this level or a higher one was sent
   const cfg = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'harness-config');
   const off = spawnSync(process.execPath, [cfg, 'sh', 'prefix'], { cwd: hook.cwd || process.cwd(), stdio: 'ignore' });
   if (off.status === 3) process.exit(0); // no .claude/harness.json here
   fs.mkdirSync(dir, { recursive: true });
   // wx: created or it throws. Parallel tool calls give one reminder; a symlink is never followed.
   fs.closeSync(fs.openSync(sentinel(level), 'wx'));
-  if (level === 85) fs.closeSync(fs.openSync(sentinel(80), 'a')); // the 80% reminder is now moot
 
   const due =
     level === 85

@@ -49,8 +49,8 @@ every child session. Never plan on auto-compact, or on working until "Prompt is 
    Only if the app cannot start a session in that worktree: ask the old session for one last command,
    `git switch --detach`, and have the new one check the branch out in its own worktree. `harness-lane` did not
    prepare that one, so the new session first installs the dependencies and runs `harness-gen-context`.
-4. The new session names the branch, head sha and next step, and deletes the handoff file once it has read it
-   (left in the lane, an ignored file stops `harness-worktree-gc` from removing the merged worktree).
+4. The new session names the branch, head sha and next step, and deletes the handoff file, at the path the child
+   reported, once it has read it (left in the lane, an ignored file stops `harness-worktree-gc` from removing the merged worktree).
 5. With that confirmed, the orchestrator archives the old session. Archiving can delete the old session's
    worktree: while the new session works in it, only stop the old one, and archive it when the new one is done.
 
