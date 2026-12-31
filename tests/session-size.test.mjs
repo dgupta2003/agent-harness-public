@@ -156,6 +156,8 @@ test('state file: an unsafe session id cannot leave the folder, a planted symlin
   assert.equal(run([usageLine(160000)]), '');
   assert.equal(existsSync(join(dir, 'target')), false);
   assert.deepEqual(readdirSync(state), ['s1.80']);
+  assert.match(run([usageLine(170000)]), /From 85%/); // the .80 link neither blocks this nor is followed
+  assert.equal(existsSync(join(dir, 'target')), false);
 });
 
 test('registered on PostToolUse for every tool, without onFailure: block', () => {
