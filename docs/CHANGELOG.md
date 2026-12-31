@@ -11,7 +11,12 @@ A session-size rule: long sessions hand over to a new one before their context r
   Claude Code 2.1.345 or later, where hook input carries the window size; older versions get no reminder. It never
   blocks a call.
 - Known limit: the hook cannot see where a session auto-compacts. A session that compacts below 80% of the model's
-  window (by default near 400K tokens on 1M-token models) gets no reminder, so the rule tells sessions to measure.
+  window (by default near 400K tokens on 1M-token models) gets no reminder, so the rule tells sessions to measure. (#93)
+
+**Upgrading**
+- Set your marketplace `ref` to `v0.10.0`, then run `/reload-plugins` or start a new session.
+- The reminder needs Claude Code 2.1.345 or later; everything else works from 2.1.295.
+- Projects that vendor `scripts/harness/` have nothing to re-copy: no `bin/*` changed.
 
 ## 0.9.0 — 2026-12-24
 Gates that fail closed, one escape format across the tools, hardened example settings, and fixes from an
