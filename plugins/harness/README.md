@@ -95,6 +95,16 @@ A line starting `# @strict-paths` starts the strict block: matches below it are 
 - In a project with `.claude/harness.json`, `guard-write` blocks an Edit, Write or NotebookEdit whose payload it
   cannot read: `python3` missing, bad JSON, the wrong shape, two different paths.
 
+### 3c. Machine-wide run lock: `harness-test-lock`
+`harness-test-lock [--slot <name>] <command> [args...]` waits for the lock, runs the command, releases, and
+exits with the command's code.
+- Lock path: `$HARNESS_TEST_LOCK`, default `${TMPDIR:-/tmp}/harness.testlock`. A dead holder's lock is taken over.
+- `--slot <name>` (default `test`, `[a-z0-9-]`, at most 32 chars): slot `test` locks the path itself, any other slot locks
+  `<path>.<name>`, so `--slot build` and test runs never block each other.
+- While waiting it prints the holder's pid, age and the basename of the program it wraps (e.g. `node`), never its
+  flags or arguments, once, then every 60 s. Control and non-ASCII bytes are escaped (by `ps` or shown as `?`).
+- Exit codes: 73 lock path is not a directory, 64 usage or a bad `--slot`.
+
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
   `src/app/...`, vendor names (CI greps for these). Use config keys; say "the trunk", "the risk-path list".

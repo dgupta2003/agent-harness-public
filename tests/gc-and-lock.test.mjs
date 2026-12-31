@@ -148,9 +148,9 @@ describe('harness-worktree-gc --apply --quiet (SessionStart) says what it remove
 
 describe('harness-test-lock (#14)', () => {
   const LOCK_TOOL = join(BIN, 'harness-test-lock');
-  const lockRun = (lock, cmd, extraEnv = {}) =>
+  const lockRun = (lock, cmd, extraEnv = {}, pre = []) =>
     new Promise((resolve) => {
-      const c = spawn(LOCK_TOOL, ['bash', '-c', cmd], { env: { ...process.env, HARNESS_TEST_LOCK: lock, ...extraEnv } });
+      const c = spawn(LOCK_TOOL, [...pre, 'bash', '-c', cmd], { env: { ...process.env, HARNESS_TEST_LOCK: lock, ...extraEnv } });
       let out = '';
       let err = '';
       c.stdout.on('data', (d) => (out += d));
@@ -225,6 +225,133 @@ describe('harness-test-lock (#14)', () => {
     const t = mkdtempSync(join(tmpdir(), 'lock-'));
     const r = await lockRun(join(t, 'l'), 'echo vitest vitest; exit 0');
     assert.equal(r.status, 0);
+  });
+
+  // #81: waiters see who holds the lock, builds get their own slot (--max-hold moved to #90).
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (f, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (existsSync(f)) return;
+    throw new Error(`timed out waiting for ${f}`);
+  };
+  const fakePs = (t, line) => {
+    const bin = join(t, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ps'), `#!/bin/bash\nprintf '${line}\\n'\n`, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  };
+
+  // maintainer decision (2026-12-29): the wrapped program's basename only, no flags, no arguments
+  it('[#81] a waiter prints the holder pid, age and program name, never its arguments', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, 'sleep 2; : secret-token-81 --password hunter2-81');
+    await waitFor(join(lock, 'pid'));
+    const pid = readFileSync(join(lock, 'pid'), 'utf8').trim();
+    const w = await lockRun(lock, 'exit 0');
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes(`pid ${pid}`), w.err);
+    assert.match(w.err, /pid \d+, \d+(m\d\d)?s, running: bash\)/, `pid, age, program shown: ${w.err}`);
+    assert.ok(!/secret-token-81|hunter2-81/.test(w.err), `no arguments shown: ${w.err}`);
+  });
+
+  it('[#81] --slot build and the default test slot do not block each other', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const log = join(t, 'log');
+    const body = (n) => `echo start${n} >> ${log}; test -d ${lock}${n === 2 ? '.build' : ''} || echo nolock${n} >> ${log}; sleep 1; echo end${n} >> ${log}`;
+    const [a, b] = await Promise.all([lockRun(lock, body(1)), lockRun(lock, body(2), {}, ['--slot', 'build'])]);
+    assert.deepEqual([a.status, b.status], [0, 0], a.err + b.err);
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    assert.deepEqual(lines.slice(0, 2).sort(), ['start1', 'start2'], lines.join(','));
+    assert.ok(!lines.some((l) => l.startsWith('nolock')), `each slot holds its own path: ${lines.join(',')}`);
+    assert.ok(!existsSync(lock) && !existsSync(`${lock}.build`), 'both released');
+  });
+
+  it('[#81] a bad --slot exits 64 without running the command', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const ran = join(t, 'ran');
+    for (const pre of [['--slot', 'Bad/x'], ['--slot', '']]) {
+      const r = await lockRun(lock, `touch ${ran}`, {}, pre);
+      assert.equal(r.status, 64, `${pre.join(' ')}: ${r.err}`);
+      assert.ok(!existsSync(ran), `${pre.join(' ')} ran the command`);
+    }
+    assert.ok(!existsSync(lock));
+  });
+
+  it('[#81] a slot name over 32 chars exits 64; 32 chars run', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const ran = join(t, 'ran');
+    const long = await lockRun(lock, `touch ${ran}`, {}, ['--slot', 'a'.repeat(33)]);
+    assert.equal(long.status, 64, long.err);
+    assert.ok(!existsSync(ran), 'a 33-char slot ran the command');
+    const ok = await lockRun(lock, `touch ${ran}`, {}, ['--slot', 'a'.repeat(32)]);
+    assert.equal(ok.status, 0, ok.err);
+    assert.ok(existsSync(ran) && !existsSync(`${lock}.${'a'.repeat(32)}`));
+  });
+
+  it('[#81] the bad-slot error does not echo the name (no escape bytes)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const r = await lockRun(join(t, 'l'), 'exit 0', {}, ['--slot', 'x\x1b]0;pwn\x07']);
+    assert.equal(r.status, 64, r.err);
+    assert.ok(!/[\x1b\x07]/.test(r.err), JSON.stringify(r.err));
+  });
+
+  it('[#81] -- is not an option: it is the command, as before', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const ran = join(t, 'ran');
+    const r = await lockRun(join(t, 'l'), `touch ${ran}`, {}, ['--']);
+    assert.equal(r.status, 127, r.err);
+    assert.ok(!existsSync(ran), 'the wrapped bash never ran');
+  });
+
+  it('[#81] --max-hold is not an option (moved to #90): it is the command, as before', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const ran = join(t, 'ran');
+    const r = await lockRun(lock, `touch ${ran}`, {}, ['--max-hold', '1']);
+    assert.equal(r.status, 127, r.err);
+    assert.ok(!existsSync(ran), 'the wrapped bash never ran');
+  });
+
+  it('[#81] an exported HARNESS_TEST_LOCK_MAX_HOLD is ignored (moved to #90)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const lock = join(t, 'test.lock');
+    const e = await lockRun(lock, 'sleep 2; exit 0', { HARNESS_TEST_LOCK_MAX_HOLD: '0.01' });
+    assert.equal(e.status, 0, `env HARNESS_TEST_LOCK_MAX_HOLD ignored: ${e.err}`);
+    assert.ok(!existsSync(lock));
+  });
+
+
+  it('[#81] the waiter report replaces control characters in the holder program name', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    // macOS and procps ps already escape control bytes; a ps that passes argv through raw must not
+    // reach the waiter's terminal (an OSC title sequence here)
+    const env = fakePs(t, '/bin/bash /x/harness-test-lock --slot build \\033]0;pwn\\007prog --flag -v secret-arg-81');
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, 'sleep 2');
+    await waitFor(join(lock, 'pid'));
+    const w = await lockRun(lock, 'exit 0', env);
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes('running: ?]0;pwn?prog)'), `program shown: ${JSON.stringify(w.err)}`);
+    assert.ok(!w.err.includes('secret-arg-81'), `no arguments shown: ${JSON.stringify(w.err)}`);
+    assert.ok(!/[\x1b\x07]/.test(w.err), `no terminal escape bytes: ${JSON.stringify(w.err)}`);
+  });
+
+  it('[#81] the waiter report shows no attached flag values (mysql -phunter2)', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'lock-'));
+    const env = fakePs(t, '/bin/bash /x/harness-test-lock --slot build /usr/bin/mysql -phunter2 --token=s3cret db');
+    const lock = join(t, 'test.lock');
+    const holder = lockRun(lock, 'sleep 2');
+    await waitFor(join(lock, 'pid'));
+    const w = await lockRun(lock, 'exit 0', env);
+    await holder;
+    assert.equal(w.status, 0, w.err);
+    assert.ok(w.err.includes('running: mysql)'), `program basename only: ${w.err}`);
+    assert.ok(!/hunter2|s3cret|--token/.test(w.err), `no flags or values: ${w.err}`);
   });
 
   it('--self-check passes', () => {
