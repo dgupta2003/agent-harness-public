@@ -91,7 +91,7 @@ run in a container or VM.
 
 - Live test in a project: `claude --plugin-dir /path/to/agent-harness-public/plugins/harness`, `/reload-plugins` after edits.
 - Keep green: `node --test tests/*.test.mjs`, every `plugins/harness/bin/* --self-check`, `claude plugin validate plugins/harness`.
-- Release: bump `plugins/harness/.claude-plugin/plugin.json`, add a `docs/CHANGELOG.md` entry, tag `vX.Y.Z`.
+- Release: bump `plugins/harness/.claude-plugin/plugin.json`, add a `docs/CHANGELOG.md` entry, bump the examples' marketplace `ref` (`examples/.claude/settings*.json`) to the new tag in the same release PR, tag `vX.Y.Z`.
 
 ## License
 

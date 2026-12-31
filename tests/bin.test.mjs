@@ -41,6 +41,7 @@ describe('self-checks', () => {
       'harness-worktree-gc',
       'harness-cost-report',
       'harness-audit-gate',
+      'harness-preflight',
     ])
       assert.ok(TOOLS.includes(t), t);
   });

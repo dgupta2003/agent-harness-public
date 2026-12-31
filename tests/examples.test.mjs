@@ -71,3 +71,16 @@ test('README Hardening says how to apply the hardened profile and the .env* plat
   assert.match(ex, /copy it over `settings\.json`/);
   assert.doesNotMatch(ex, /claude --settings/);
 });
+
+test('examples pin the marketplace ref to the latest CHANGELOG release (#66)', () => {
+  const m = readFileSync(join(root, 'docs/CHANGELOG.md'), 'utf8').match(/^## (\d+\.\d+\.\d+)\b/m);
+  assert.ok(m, 'docs/CHANGELOG.md has a "## X.Y.Z" heading');
+  for (const label of ['settings.json', 'settings.hardened.json'])
+    assert.equal(settingsOf(label).extraKnownMarketplaces['agent-harness'].source.ref, `v${m[1]}`,
+      `examples/.claude/${label}: bump the examples' ref to v${m[1]} (the top docs/CHANGELOG.md release)`);
+});
+
+test('README Release line says the release PR bumps the examples\' ref (#66)', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  assert.match(readme.match(/^- Release:.*$/m)?.[0] ?? '', /examples/);
+});
