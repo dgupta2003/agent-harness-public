@@ -54,7 +54,7 @@ try {
   const size = hook.context_window?.context_window_size;
   const id = hook.session_id;
   // agent_id: a subagent cannot switch sessions. The id becomes a file name.
-  if (hook.agent_id || !(Number.isInteger(size) && size > 0) || !/^[\w-]{1,100}$/.test(id)) process.exit(0);
+  if (hook.agent_id || !(Number.isInteger(size) && size > 0) || typeof id !== 'string' || !/^[\w-]{1,100}$/.test(id)) process.exit(0);
   const tokens = contextTokens(hook.transcript_path);
   if (!tokens) process.exit(0);
   const pct = Math.floor((tokens / size) * 100);

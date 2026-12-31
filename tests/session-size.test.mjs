@@ -149,6 +149,7 @@ test('fails open on bad input, a missing transcript and an unwritable state dir'
 test('state file: an unsafe session id cannot leave the folder, a planted symlink is not followed', () => {
   const { run, home, dir } = setup();
   assert.equal(run([usageLine(190000)], { session_id: '../../evil' }), '');
+  assert.equal(run([usageLine(190000)], { session_id: undefined }), '');
   assert.equal(existsSync(join(home, '.claude')), false);
   const state = join(home, '.claude/metrics/session-size');
   mkdirSync(state, { recursive: true });

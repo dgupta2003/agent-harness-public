@@ -53,6 +53,7 @@ every child session. Never plan on auto-compact, or on working until "Prompt is 
    reported, once it has read it (left in the lane, an ignored file stops `harness-worktree-gc` from removing the merged worktree).
 5. With that confirmed, the orchestrator archives the old session. Archiving can delete the old session's
    worktree: while the new session works in it, only stop the old one, and archive it when the new one is done.
+   Before archiving, `git status --porcelain --ignored` in the old worktree lists nothing that is still needed.
 
 Only one session writes to a worktree at a time.
 
