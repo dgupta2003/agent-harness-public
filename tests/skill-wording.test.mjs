@@ -150,3 +150,15 @@ test('fanout skill: Lanes no longer says Agent worktree isolation bases on HEAD,
   assert.doesNotMatch(lanes, /bases on HEAD/);
   assert.match(lanes, /harness-lane/);
 });
+
+test('session size: the rule is in the handoff skill, task and fanout point to it', () => {
+  const rule = read('skills/handoff/SKILL.md').split('## Session size')[1];
+  assert.match(rule, /From 80%:\*\* start no new task, stage or lane/);
+  assert.match(rule, /By 85%:\*\* the work continues in a new session/);
+  assert.match(rule, /Only one session writes to a worktree at a time/);
+  for (const skill of ['task', 'fanout']) {
+    const s = read(`skills/${skill}/SKILL.md`);
+    assert.match(s, /[Ss]ession [Ss]ize"? in the `\/harness:handoff` skill/);
+    assert.doesNotMatch(s, /8[05]%/);
+  }
+});

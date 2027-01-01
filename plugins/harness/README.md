@@ -105,6 +105,22 @@ exits with the command's code.
   flags or arguments, once, then every 60 s. Control and non-ASCII bytes are escaped (by `ps` or shown as `?`).
 - Exit codes: 73 lock path is not a directory, 64 usage or a bad `--slot`.
 
+### 3d. Session size
+Long sessions hand over to a new one at 80 to 85% of their context, orchestrator and child sessions alike. The rule
+is written once, in `skills/handoff/SKILL.md` ("Session size"); `task` and `fanout` point to it.
+
+The `session-size` hook (PostToolUse, every tool) reminds Claude once at 80% and once at 85%, and again if the
+context fell below 80% in between.
+- Window: `context_window.context_window_size` from the hook input, which Claude Code sends from 2.1.345. Older
+  versions do not send it and get no reminder; the hook never guesses a window.
+- Usage: input, cache and output tokens of the last main-conversation response in the transcript. The file can lag,
+  so the figure can be one response old.
+- It measures the model's window. The hook input does not say where the session auto-compacts, so a session that
+  compacts below 80% of the model's window (by default near 400K tokens on 1M-token models) gets no reminder.
+- Silent in subagents (they cannot switch) and in projects without `harness.json`. It never blocks: any error exits 0.
+- With an invalid `harness.json` it still reminds, and adds a config warning for the user.
+- State: empty files `<session id>.80` / `.85` in `~/.claude/metrics/session-size/`.
+
 ### 4. Rules
 - No project literals in plugin files: no project names, repo slugs, `origin/staging`,
   `src/app/...`, vendor names (CI greps for these). Use config keys; say "the trunk", "the risk-path list".
